@@ -245,7 +245,7 @@ router.put('/:id',
 
 router.delete('/:id',
   ...auth,
-  roles('school_admin', 'coordinator'),
+  roles('school_admin'),
   async (req, res, next) => {
     try {
       const student = await db('students')

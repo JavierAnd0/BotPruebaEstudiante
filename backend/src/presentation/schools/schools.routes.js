@@ -6,14 +6,17 @@ const { roles } = require('../middlewares/roles.middleware');
 const db        = require('../../infrastructure/database/knex/config');
 const { z }     = require('zod');
 const { validate } = require('../middlewares/validate.middleware');
+const { sanitizeModules, ALL_MODULES } = require('../../domain/schools/modules');
 
 const CreateSchoolSchema = z.object({
   name:         z.string().min(3).max(200),
   slug:         z.string().min(3).max(100).regex(/^[a-z0-9-]+$/, 'Solo letras, números y guiones'),
   nit:          z.string().max(20).optional(),
   daneCode:     z.string().max(12).optional(),
-  city:         z.string().max(100).optional(),
-  department:   z.string().max(100).optional(),
+  city:             z.string().max(100).optional(),
+  department:       z.string().max(100).optional(),
+  departmentCode:   z.string().regex(/^\d{2}$/).optional(),
+  municipalityCode: z.string().regex(/^\d{5}$/).optional(),
   phone:        z.string().max(20).optional(),
   primaryColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
 });
@@ -74,6 +77,24 @@ router.put('/:id/subscription', ...auth, roles('superadmin'), async (req, res, n
   } catch (err) { next(err); }
 });
 
+/** PUT /api/v1/schools/:id/modules — superadmin: define los módulos habilitados del colegio */
+router.put('/:id/modules', ...auth, roles('superadmin'), async (req, res, next) => {
+  try {
+    if (!Array.isArray(req.body?.modules)) {
+      return res.status(400).json({ error: 'Se espera { modules: string[] }.' });
+    }
+    const modules = sanitizeModules(req.body.modules);
+
+    const [school] = await db('schools')
+      .where({ id: req.params.id })
+      .update({ enabled_modules: JSON.stringify(modules), updated_at: db.fn.now() })
+      .returning('*');
+
+    if (!school) return res.status(404).json({ error: 'Colegio no encontrado.' });
+    res.json({ data: school, availableModules: ALL_MODULES });
+  } catch (err) { next(err); }
+});
+
 /** POST /api/v1/schools — superadmin: crea un nuevo tenant */
 router.post('/', ...auth, roles('superadmin'), validate(CreateSchoolSchema), async (req, res, next) => {
   try {
@@ -82,8 +103,10 @@ router.post('/', ...auth, roles('superadmin'), validate(CreateSchoolSchema), asy
       slug:          req.body.slug,
       nit:           req.body.nit,
       dane_code:     req.body.daneCode,
-      city:          req.body.city,
-      department:    req.body.department,
+      city:              req.body.city,
+      department:        req.body.department,
+      department_code:   req.body.departmentCode || null,
+      municipality_code: req.body.municipalityCode || null,
       phone:         req.body.phone,
       primary_color: req.body.primaryColor || '#1E3A8A',
     }).returning('*');
@@ -110,7 +133,7 @@ router.get('/me', ...auth, roles('school_admin', 'coordinator', 'teacher'), asyn
 /** PUT /api/v1/schools/me/profile — actualiza datos institucionales del colegio */
 router.put('/me/profile', ...auth, roles('school_admin'), async (req, res, next) => {
   try {
-    const allowed = ['name', 'nit', 'dane_code', 'city', 'department', 'phone', 'address', 'logo_url', 'primary_color'];
+    const allowed = ['name', 'nit', 'dane_code', 'city', 'department', 'department_code', 'municipality_code', 'phone', 'address', 'logo_url', 'primary_color'];
     const update  = Object.fromEntries(
       Object.entries(req.body).filter(([k]) => allowed.includes(k))
     );

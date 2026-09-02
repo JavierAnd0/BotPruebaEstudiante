@@ -142,6 +142,57 @@ class AttendanceKnexRepository extends AttendanceRepository {
     return { classrooms, summary };
   }
 
+  async getSchoolOverview({ schoolId, periodId }) {
+    // Grupos del año activo con su nivel y total de estudiantes matriculados
+    const classrooms = await db('classrooms as c')
+      .join('academic_years as ay', 'ay.id', 'c.academic_year_id')
+      .leftJoin('grade_levels as gl', 'gl.id', 'c.grade_level_id')
+      .leftJoin('student_classroom as sc', function () {
+        this.on('sc.classroom_id', 'c.id').andOn('sc.enrollment_status', db.raw("'active'"));
+      })
+      .where({ 'c.school_id': schoolId, 'ay.is_active': true })
+      .groupBy('c.id', 'c.name', 'gl.name')
+      .select(
+        'c.id as classroom_id',
+        'c.name as classroom_name',
+        'gl.name as grade_level_name',
+        db.raw('COUNT(DISTINCT sc.student_id)::int AS total_students'),
+      )
+      .orderBy('c.name');
+
+    // Totales de asistencia por grupo en el período
+    const rows = await db('attendance_records as ar')
+      .where({ 'ar.school_id': schoolId, 'ar.period_id': periodId })
+      .groupBy('ar.classroom_id')
+      .select(
+        'ar.classroom_id',
+        db.raw(`COUNT(*) FILTER (WHERE ar.status = 'present') AS present_count`),
+        db.raw(`COUNT(*) FILTER (WHERE ar.status = 'absent_unjustified') AS unjustified`),
+        db.raw(`COUNT(*) FILTER (WHERE ar.status = 'absent_justified') AS justified`),
+        db.raw(`COUNT(*) FILTER (WHERE ar.status = 'late') AS late`),
+        db.raw(`COUNT(*) AS total_records`),
+      );
+
+    const byClassroom = rows.reduce((acc, r) => { acc[r.classroom_id] = r; return acc; }, {});
+
+    return classrooms.map((c) => {
+      const s = byClassroom[c.classroom_id];
+      const total = s ? parseInt(s.total_records, 10) : 0;
+      const present = s ? parseInt(s.present_count, 10) : 0;
+      return {
+        classroom_id:     c.classroom_id,
+        classroom_name:   c.classroom_name,
+        grade_level_name: c.grade_level_name,
+        total_students:   c.total_students,
+        attendance_rate:  total > 0 ? Math.round((present * 1000) / total) / 10 : null,
+        unjustified:      s ? parseInt(s.unjustified, 10) : 0,
+        justified:        s ? parseInt(s.justified, 10) : 0,
+        late:             s ? parseInt(s.late, 10) : 0,
+        total_records:    total,
+      };
+    });
+  }
+
   async update(id, data, schoolId) {
     const [updated] = await db('attendance_records')
       .where({ id, school_id: schoolId })   // school_id garantiza que no modifica datos de otro colegio

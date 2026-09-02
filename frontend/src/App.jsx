@@ -1,6 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Construction } from 'lucide-react';
-import { useFirebaseAuth } from './modules/auth/hooks/useFirebaseAuth';
+import { useAuthBootstrap } from './modules/auth/hooks/useAuth';
 import useAuthStore from './modules/auth/store/auth.store';
 
 // Layout y utilidades
@@ -8,12 +8,14 @@ import AppLayout     from './shared/layout/AppLayout';
 import ProtectedRoute from './shared/layout/ProtectedRoute';
 
 // Páginas auth
-import LoginPage          from './modules/auth/pages/LoginPage';
-import ForgotPasswordPage from './modules/auth/pages/ForgotPasswordPage';
+import LoginPage           from './modules/auth/pages/LoginPage';
+import ForgotPasswordPage  from './modules/auth/pages/ForgotPasswordPage';
+import VerifyMagicLinkPage from './modules/auth/pages/VerifyMagicLinkPage';
 
 // Páginas asistencia
-import AttendanceEntryPage     from './modules/attendance/pages/AttendanceEntryPage';
-import AttendanceDashboardPage from './modules/attendance/pages/AttendanceDashboardPage';
+import AttendanceEntryPage        from './modules/attendance/pages/AttendanceEntryPage';
+import AttendanceDashboardPage    from './modules/attendance/pages/AttendanceDashboardPage';
+import CoordinatorAttendancePage  from './modules/attendance/pages/CoordinatorAttendancePage';
 
 // Páginas notas
 import GradeEntryPage from './modules/grades/pages/GradeEntryPage';
@@ -64,6 +66,22 @@ function ComingSoon({ name }) {
   );
 }
 
+// Redirect de /app a la primera sección disponible según rol y módulos habilitados
+function AppIndexRedirect() {
+  const { user, modules } = useAuthStore();
+  const has = (m) => (modules || []).includes(m);
+
+  if (user?.role === 'teacher') {
+    if (has('attendance')) return <Navigate to="teacher/dashboard" replace />;
+    if (has('grades'))     return <Navigate to="grades" replace />;
+    return <Navigate to="teacher/dashboard" replace />;
+  }
+  // coordinador / rector
+  if (has('attendance')) return <Navigate to="coordinator/attendance" replace />;
+  if (has('grades'))     return <Navigate to="coordinator/grades" replace />;
+  return <Navigate to="dashboard" replace />;
+}
+
 // Redirect raíz según el rol del usuario
 function RootRedirect() {
   const { user } = useAuthStore();
@@ -74,8 +92,8 @@ function RootRedirect() {
 }
 
 export default function App() {
-  // Inicializa el listener de Firebase Auth para toda la app
-  useFirebaseAuth();
+  // Revalida la sesión persistida contra el backend al arrancar
+  useAuthBootstrap();
 
   return (
     <BrowserRouter>
@@ -83,6 +101,7 @@ export default function App() {
         {/* ─── Rutas públicas ─────────────────────────── */}
         <Route path="/login"            element={<LoginPage />} />
         <Route path="/forgot-password"  element={<ForgotPasswordPage />} />
+        <Route path="/auth/verify"      element={<VerifyMagicLinkPage />} />
 
         {/* ─── App protegida ──────────────────────────── */}
         <Route
@@ -98,18 +117,20 @@ export default function App() {
           {/* Dashboard docente */}
           <Route path="teacher/dashboard" element={<TeacherDashboardPage />} />
 
-          {/* Asistencia */}
-          <Route path="attendance"          element={<AttendanceEntryPage />} />
-          <Route path="attendance/dashboard" element={<AttendanceDashboardPage />} />
+          {/* Asistencia — el docente registra */}
+          <Route path="attendance"           element={<ProtectedRoute allowedRoles={['teacher']} module="attendance"><AttendanceEntryPage /></ProtectedRoute>} />
+          <Route path="attendance/dashboard"  element={<ProtectedRoute allowedRoles={['teacher']} module="attendance"><AttendanceDashboardPage /></ProtectedRoute>} />
+          {/* Asistencia — el coordinador monitorea (solo lectura) */}
+          <Route path="coordinator/attendance" element={<ProtectedRoute allowedRoles={['coordinator', 'school_admin']} module="attendance"><CoordinatorAttendancePage /></ProtectedRoute>} />
 
           {/* Notas */}
-          <Route path="grades" element={<GradeEntryPage />} />
+          <Route path="grades" element={<ProtectedRoute module="grades"><GradeEntryPage /></ProtectedRoute>} />
 
           {/* Módulos completados */}
-          <Route path="consolidation" element={<ConsolidationPage />} />
-          <Route path="comments"      element={<CommentsPage />} />
-          <Route path="report-cards"  element={<ReportCardsPage />} />
-          <Route path="delivery"      element={<DeliveryPage />} />
+          <Route path="consolidation" element={<ProtectedRoute module="consolidation"><ConsolidationPage /></ProtectedRoute>} />
+          <Route path="comments"      element={<ProtectedRoute module="comments"><CommentsPage /></ProtectedRoute>} />
+          <Route path="report-cards"  element={<ProtectedRoute module="report_cards"><ReportCardsPage /></ProtectedRoute>} />
+          <Route path="delivery"      element={<ProtectedRoute module="delivery"><DeliveryPage /></ProtectedRoute>} />
 
           {/* Estudiantes */}
           <Route path="students"      element={<StudentsPage />} />
@@ -118,14 +139,14 @@ export default function App() {
           <Route path="academic"      element={<AcademicSetupPage />} />
           <Route path="periods"       element={<PeriodsPage />} />
           <Route path="assignments"   element={<AssignmentsPage />} />
-          <Route path="coordinator/grades" element={<CoordinatorGradesPage />} />
+          <Route path="coordinator/grades" element={<ProtectedRoute module="grades"><CoordinatorGradesPage /></ProtectedRoute>} />
 
           {/* Admin */}
           <Route path="admin/config"  element={<SchoolConfigPage />} />
           <Route path="admin/users"   element={<UsersPage />} />
 
-          {/* Default redirect */}
-          <Route index element={<Navigate to="attendance" replace />} />
+          {/* Default redirect — a la primera sección disponible */}
+          <Route index element={<AppIndexRedirect />} />
         </Route>
 
         {/* ─── Superadmin ─────────────────────────────── */}

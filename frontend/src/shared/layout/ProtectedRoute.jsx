@@ -6,8 +6,8 @@ import useAuthStore from '../../modules/auth/store/auth.store';
  * 1. El usuario está autenticado (Firebase)
  * 2. Tiene uno de los roles permitidos
  */
-export default function ProtectedRoute({ children, allowedRoles = [] }) {
-  const { user, loading } = useAuthStore();
+export default function ProtectedRoute({ children, allowedRoles = [], module: requiredModule }) {
+  const { user, loading, modules } = useAuthStore();
 
   if (loading) {
     return (
@@ -26,6 +26,10 @@ export default function ProtectedRoute({ children, allowedRoles = [] }) {
   if (!user) return <Navigate to="/login" replace />;
 
   if (allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
+    return <Navigate to="/app/dashboard" replace />;
+  }
+
+  if (requiredModule && !(modules || []).includes(requiredModule)) {
     return <Navigate to="/app/dashboard" replace />;
   }
 

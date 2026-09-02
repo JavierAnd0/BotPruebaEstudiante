@@ -5,13 +5,24 @@ const pLimit  = require('p-limit');
 const { auth }  = require('../middlewares/authMiddlewares');
 const { roles } = require('../middlewares/roles.middleware');
 const { validate }            = require('../middlewares/validate.middleware');
-const { FirebaseAuthAdapter } = require('../../infrastructure/firebase/FirebaseAuthAdapter');
 const db                      = require('../../infrastructure/database/knex/config');
 const { z }                   = require('zod');
+const { authRepo, requestMagicLinkUseCase } = require('../auth/auth.container');
+const { assignableRoles } = require('../../domain/users/roleHierarchy');
 
-const firebaseAuth = new FirebaseAuthAdapter();
+// ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const DEFAULT_PASSWORD = process.env.DEFAULT_USER_PASSWORD || 'Colombia2026*';
+const clientIp  = (req) => (req.headers['x-forwarded-for'] || req.ip || '').toString().split(',')[0].trim();
+const userAgent = (req) => (req.headers['user-agent'] || '').toString();
+
+/** Envía un enlace de acceso al usuario (best-effort, no interrumpe el flujo). */
+async function sendAccessLink(req, email) {
+  try {
+    return await requestMagicLinkUseCase.execute({ email, ip: clientIp(req), userAgent: userAgent(req) });
+  } catch {
+    return { sent: false };
+  }
+}
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -127,6 +138,7 @@ router.get('/parents', ...auth, roles('school_admin', 'coordinator'), async (req
 // ─── POST /api/v1/users/parents/bulk-create ───────────────────────────────────
 /**
  * Crea cuentas de padres en lote a partir de los datos de acudiente en students.
+ * Passwordless: cada padre accede con el enlace que recibe por correo.
  */
 router.post('/parents/bulk-create', ...auth, roles('school_admin', 'coordinator'), async (req, res, next) => {
   try {
@@ -151,7 +163,6 @@ router.post('/parents/bulk-create', ...auth, roles('school_admin', 'coordinator'
     const errors  = [];
 
     const emailToParentId = {};
-
     const existingParents = await db('users')
       .where({ school_id: req.schoolId, role: 'parent' })
       .select('id', 'email');
@@ -161,65 +172,48 @@ router.post('/parents/bulk-create', ...auth, roles('school_admin', 'coordinator'
 
     const tasks = students.map(student => limit(async () => {
       const email    = student.parent_email.trim().toLowerCase();
-      const password = student.parent_document_number.trim();
-      const fullName = student.parent_name?.trim() || '';
+      const fullName  = student.parent_name?.trim() || '';
       const nameParts = fullName.split(' ').filter(Boolean);
       const firstName = nameParts[0] || email.split('@')[0];
       const lastName  = nameParts.slice(1).join(' ') || '-';
       const studentLabel = `${student.first_name} ${student.last_name}`;
 
-      if (password.length < 6) {
-        errors.push({ email, student: studentLabel, reason: `CC del acudiente demasiado corto (mín. 6 dígitos): "${password}"` });
-        return;
-      }
-
       try {
         let parentDbId = emailToParentId[email] ?? null;
+
+        // Reutiliza cualquier usuario existente con ese email (aunque no sea del colegio previsto)
+        if (!parentDbId) {
+          const anyUser = await db('users').whereRaw('lower(email) = ?', [email]).first();
+          if (anyUser) {
+            if (anyUser.role !== 'parent') {
+              errors.push({ email, student: studentLabel, reason: `El correo ya pertenece a un usuario con rol "${anyUser.role}".` });
+              return;
+            }
+            parentDbId = anyUser.id;
+            emailToParentId[email] = parentDbId;
+          }
+        }
 
         if (parentDbId) {
           const existingLink = await db('student_parents')
             .where({ student_id: student.id, parent_id: parentDbId })
             .first();
-
           if (existingLink) {
             skipped.push({ email, student: studentLabel });
             return;
           }
-
           await db('student_parents').insert({ student_id: student.id, parent_id: parentDbId, relationship: 'acudiente' });
           linked.push({ email, student: studentLabel });
           return;
         }
 
-        let firebaseUid;
-        try {
-          const fbUser = await firebaseAuth.createUser({ email, password, displayName: fullName || email });
-          firebaseUid = fbUser.uid;
-        } catch (fbErr) {
-          if (fbErr.code === 'auth/email-already-exists') {
-            try {
-              const fbUser = await firebaseAuth.getUserByEmail(email);
-              firebaseUid = fbUser.uid;
-            } catch {
-              errors.push({ email, student: studentLabel, reason: 'El email ya existe en Firebase pero no está en la base de datos. Requiere sincronización manual.' });
-              return;
-            }
-          } else {
-            errors.push({ email, student: studentLabel, reason: fbErr.message });
-            return;
-          }
-        }
-
-        await firebaseAuth.setUserRole(firebaseUid, req.schoolId, 'parent');
-
         const [newParent] = await db('users').insert({
-          firebase_uid: firebaseUid,
-          school_id:    req.schoolId,
+          school_id:  req.schoolId,
           email,
-          first_name:   firstName,
-          last_name:    lastName,
-          role:         'parent',
-          is_active:    true,
+          first_name: firstName,
+          last_name:  lastName,
+          role:       'parent',
+          is_active:  true,
         }).returning('id');
 
         parentDbId = newParent.id;
@@ -242,35 +236,27 @@ router.post('/parents/bulk-create', ...auth, roles('school_admin', 'coordinator'
         skipped:  skipped.length,
         errors,
       },
+      message: 'Los acudientes accederán al portal con el enlace que reciban por correo (botón "Enviar enlace de acceso").',
     });
   } catch (err) { next(err); }
 });
 
-// ─── POST /api/v1/users/parents/:id/reset-password ───────────────────────────
+// ─── POST /api/v1/users/parents/:id/send-link ────────────────────────────────
 
-router.post('/parents/:id/reset-password', ...auth, roles('school_admin', 'coordinator'), async (req, res, next) => {
+router.post('/parents/:id/send-link', ...auth, roles('school_admin', 'coordinator'), async (req, res, next) => {
   try {
     const parent = await db('users')
       .where({ id: req.params.id, school_id: req.schoolId, role: 'parent' })
-      .select('firebase_uid', 'first_name', 'last_name', 'email')
+      .select('email', 'first_name', 'last_name', 'is_active')
       .first();
     if (!parent) return res.status(404).json({ error: 'Padre no encontrado.' });
+    if (!parent.is_active) return res.status(400).json({ error: 'La cuenta está desactivada.' });
 
-    const studentData = await db('students as s')
-      .join('student_parents as sp', 'sp.student_id', 's.id')
-      .where({ 'sp.parent_id': req.params.id, 's.school_id': req.schoolId })
-      .whereNotNull('s.parent_document_number')
-      .where('s.parent_document_number', '!=', '')
-      .select('s.parent_document_number')
-      .first();
-
-    const newPassword = studentData?.parent_document_number?.trim() || DEFAULT_PASSWORD;
-    if (newPassword.length < 6) {
-      return res.status(400).json({ error: 'El CC del acudiente es demasiado corto para usarse como contraseña (mín. 6 dígitos).' });
-    }
-
-    await firebaseAuth.updatePassword(parent.firebase_uid, newPassword);
-    res.json({ message: `Contraseña de ${parent.first_name} ${parent.last_name} restablecida a su número de CC.` });
+    const result = await sendAccessLink(req, parent.email);
+    res.json({
+      message: `Enlace de acceso enviado a ${parent.first_name} ${parent.last_name} (${parent.email}).`,
+      ...(result.devLink ? { devLink: result.devLink } : {}),
+    });
   } catch (err) { next(err); }
 });
 
@@ -280,13 +266,13 @@ router.delete('/parents/:id', ...auth, roles('school_admin'), async (req, res, n
   try {
     const parent = await db('users')
       .where({ id: req.params.id, school_id: req.schoolId, role: 'parent' })
-      .select('firebase_uid', 'first_name', 'last_name', 'is_active')
+      .select('first_name', 'last_name', 'is_active')
       .first();
     if (!parent) return res.status(404).json({ error: 'Padre no encontrado.' });
 
     const newState = !parent.is_active;
     await db('users').where({ id: req.params.id }).update({ is_active: newState });
-    await firebaseAuth.setDisabled(parent.firebase_uid, !newState);
+    if (!newState) await authRepo.revokeAllUserSessions(req.params.id);
 
     res.json({
       message:   newState ? `${parent.first_name} ${parent.last_name} reactivado.` : `${parent.first_name} ${parent.last_name} desactivado.`,
@@ -320,42 +306,43 @@ router.get('/:id', ...auth, roles('school_admin', 'coordinator'), async (req, re
 // ─── POST /api/v1/users ───────────────────────────────────────────────────────
 /**
  * Crea un usuario del colegio (docente / coordinador / admin).
- * Contraseña inicial: DEFAULT_USER_PASSWORD o 'Colombia2026*'.
+ * Passwordless: se le envía un enlace de acceso al correo.
  */
 router.post('/', ...auth, roles('school_admin', 'coordinator'), validate(CreateUserSchema), async (req, res, next) => {
   const { firstName, lastName, documentNumber, email, role, phoneWhatsapp, assignments = [] } = req.body;
-  let firebaseUid = null;
+  const normalizedEmail = email.trim().toLowerCase();
+
+  if (!assignableRoles(req.user.role).includes(role)) {
+    return res.status(403).json({ error: `No tiene permiso para crear usuarios con el rol "${role}".` });
+  }
 
   try {
-    const { uid } = await firebaseAuth.createUser({ email, password: DEFAULT_PASSWORD, displayName: `${firstName} ${lastName}` });
-    firebaseUid = uid;
-
-    await firebaseAuth.setUserRole(uid, req.schoolId, role);
+    const existing = await db('users').whereRaw('lower(email) = ?', [normalizedEmail]).first();
+    if (existing) return res.status(409).json({ error: 'Ya existe un usuario con ese correo.' });
 
     const [newUser] = await db('users').insert({
-      firebase_uid:    uid,
       school_id:       req.schoolId,
-      email,
+      email:           normalizedEmail,
       first_name:      firstName,
       last_name:       lastName,
       role,
       phone_whatsapp:  phoneWhatsapp || null,
       document_number: documentNumber,
-    }).returning('id', 'first_name', 'last_name', 'email', 'role', 'is_active');
+    }).returning(['id', 'first_name', 'last_name', 'email', 'role', 'is_active']);
 
     if (role === 'teacher' && assignments.length > 0) {
       await _replaceAssignments(newUser.id, assignments, req.schoolId);
     }
 
+    const link = await sendAccessLink(req, normalizedEmail);
+
     res.status(201).json({
-      data:            { ...newUser, assignments },
-      defaultPassword: DEFAULT_PASSWORD,
-      message:         `Usuario creado. Contraseña temporal: ${DEFAULT_PASSWORD}`,
+      data:    { ...newUser, assignments },
+      message: 'Usuario creado. Se envió un enlace de acceso a su correo.',
+      ...(link.devLink ? { devLink: link.devLink } : {}),
     });
   } catch (err) {
-    if (firebaseUid) { try { await firebaseAuth.deleteUser(firebaseUid); } catch (_) {} }
-    if (err.code === 'auth/email-already-exists') return res.status(409).json({ error: 'Ya existe un usuario con ese email en Firebase.' });
-    if (err.code === '23505')                     return res.status(409).json({ error: 'Ya existe un usuario con ese email en la base de datos.' });
+    if (err.code === '23505') return res.status(409).json({ error: 'Ya existe un usuario con ese correo en la base de datos.' });
     next(err);
   }
 });
@@ -369,14 +356,22 @@ router.put('/:id', ...auth, roles('school_admin', 'coordinator'), validate(Updat
     const user = await db('users').where({ id: req.params.id, school_id: req.schoolId }).first();
     if (!user) return res.status(404).json({ error: 'Usuario no encontrado.' });
 
+    const allowed = assignableRoles(req.user.role);
+    if (req.user.dbId === req.params.id && role && role !== user.role) {
+      return res.status(400).json({ error: 'No puede cambiar su propio rol.' });
+    }
+    if (!allowed.includes(user.role)) {
+      return res.status(403).json({ error: 'No tiene permiso para editar a este usuario.' });
+    }
+    if (role && !allowed.includes(role)) {
+      return res.status(403).json({ error: `No tiene permiso para asignar el rol "${role}".` });
+    }
+
     const updates = {};
     if (firstName)                      updates.first_name     = firstName;
     if (lastName)                       updates.last_name      = lastName;
     if (phoneWhatsapp !== undefined)    updates.phone_whatsapp = phoneWhatsapp;
-    if (role && role !== user.role) {
-      updates.role = role;
-      await firebaseAuth.setUserRole(user.firebase_uid, req.schoolId, role);
-    }
+    if (role && role !== user.role)     updates.role           = role;
 
     if (Object.keys(updates).length > 0) {
       updates.updated_at = db.fn.now();
@@ -396,35 +391,42 @@ router.put('/:id', ...auth, roles('school_admin', 'coordinator'), validate(Updat
   } catch (err) { next(err); }
 });
 
-// ─── POST /api/v1/users/:id/reset-password ────────────────────────────────────
+// ─── POST /api/v1/users/:id/send-link ────────────────────────────────────────
 
-router.post('/:id/reset-password', ...auth, roles('school_admin', 'coordinator'), async (req, res, next) => {
+router.post('/:id/send-link', ...auth, roles('school_admin', 'coordinator'), async (req, res, next) => {
   try {
     const user = await db('users')
       .where({ id: req.params.id, school_id: req.schoolId })
-      .select('firebase_uid', 'first_name', 'last_name')
+      .select('email', 'first_name', 'last_name', 'role', 'is_active')
       .first();
     if (!user) return res.status(404).json({ error: 'Usuario no encontrado.' });
+    if (!assignableRoles(req.user.role).includes(user.role)) {
+      return res.status(403).json({ error: 'No tiene permiso para gestionar a este usuario.' });
+    }
+    if (!user.is_active) return res.status(400).json({ error: 'La cuenta está desactivada.' });
 
-    await firebaseAuth.updatePassword(user.firebase_uid, DEFAULT_PASSWORD);
-    res.json({ message: `Contraseña de ${user.first_name} ${user.last_name} restablecida.`, defaultPassword: DEFAULT_PASSWORD });
+    const result = await sendAccessLink(req, user.email);
+    res.json({
+      message: `Enlace de acceso enviado a ${user.first_name} ${user.last_name} (${user.email}).`,
+      ...(result.devLink ? { devLink: result.devLink } : {}),
+    });
   } catch (err) { next(err); }
 });
 
-// ─── DELETE /api/v1/users/:id  (soft delete + Firebase disable) ───────────────
+// ─── DELETE /api/v1/users/:id  (soft delete + revoca sesiones) ───────────────
 
 router.delete('/:id', ...auth, roles('school_admin'), async (req, res, next) => {
   try {
     const user = await db('users')
       .where({ id: req.params.id, school_id: req.schoolId })
-      .select('firebase_uid', 'first_name', 'last_name', 'is_active')
+      .select('first_name', 'last_name', 'is_active')
       .first();
     if (!user) return res.status(404).json({ error: 'Usuario no encontrado.' });
     if (req.user.dbId === req.params.id) return res.status(400).json({ error: 'No puede desactivar su propia cuenta.' });
 
     const newState = !user.is_active;
     await db('users').where({ id: req.params.id }).update({ is_active: newState });
-    await firebaseAuth.setDisabled(user.firebase_uid, !newState);
+    if (!newState) await authRepo.revokeAllUserSessions(req.params.id);
 
     res.json({
       message:   newState ? `${user.first_name} ${user.last_name} reactivado.` : `${user.first_name} ${user.last_name} desactivado.`,

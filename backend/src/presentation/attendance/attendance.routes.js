@@ -1,7 +1,8 @@
 'use strict';
 
 const router = require('express').Router();
-const { auth }  = require('../middlewares/authMiddlewares');
+const { authFor }  = require('../middlewares/authMiddlewares');
+const attendanceAuth = authFor('attendance');
 const { roles } = require('../middlewares/roles.middleware');
 const { validate }               = require('../middlewares/validate.middleware');
 const {
@@ -14,12 +15,13 @@ const db = require('../../infrastructure/database/knex/config');
 
 /**
  * POST /api/v1/attendance/bulk
- * Docente registra asistencia de todo su grupo (1 request por día)
+ * SOLO el docente registra asistencia (1 request por día).
+ * El coordinador / rector solo monitorean vía GET /overview y GET /alerts.
  */
 router.post(
   '/bulk',
-  ...auth,
-  roles('teacher', 'coordinator', 'school_admin'),
+  ...attendanceAuth,
+  roles('teacher'),
   validate(BulkAttendanceSchema),
   requireOpenPeriod,
   ctrl.bulkRecord
@@ -32,8 +34,8 @@ router.post(
  */
 router.get(
   '/',
-  ...auth,
-  roles('teacher', 'coordinator', 'school_admin'),
+  ...attendanceAuth,
+  roles('teacher', 'school_admin'),
   ctrl.getAttendance
 );
 
@@ -43,8 +45,8 @@ router.get(
  */
 router.get(
   '/summary',
-  ...auth,
-  roles('teacher', 'coordinator', 'school_admin'),
+  ...attendanceAuth,
+  roles('teacher', 'school_admin'),
   ctrl.getSummary
 );
 
@@ -55,7 +57,7 @@ router.get(
  */
 router.get(
   '/dashboard/teacher',
-  ...auth,
+  ...attendanceAuth,
   roles('teacher'),
   ctrl.getTeacherDashboard
 );
@@ -67,9 +69,21 @@ router.get(
  */
 router.get(
   '/alerts',
-  ...auth,
+  ...attendanceAuth,
   roles('coordinator', 'school_admin'),
   ctrl.getAlerts
+);
+
+/**
+ * GET /api/v1/attendance/overview?periodId=
+ * Panorama de asistencia del colegio para el coordinador (solo lectura):
+ * KPIs globales + tasa por grupo.
+ */
+router.get(
+  '/overview',
+  ...attendanceAuth,
+  roles('coordinator', 'school_admin'),
+  ctrl.getOverview
 );
 
 /**
@@ -80,8 +94,8 @@ router.get(
  */
 router.get(
   '/subjects-by-classroom',
-  ...auth,
-  roles('teacher', 'coordinator', 'school_admin'),
+  ...attendanceAuth,
+  roles('teacher', 'school_admin'),
   async (req, res, next) => {
     try {
       const { classroomId } = req.query;
@@ -112,8 +126,8 @@ router.get(
  */
 router.put(
   '/:id',
-  ...auth,
-  roles('teacher', 'coordinator', 'school_admin'),
+  ...attendanceAuth,
+  roles('teacher'),
   validate(UpdateAttendanceSchema),
   ctrl.updateRecord
 );

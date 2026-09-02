@@ -2,7 +2,8 @@
 
 const router     = require('express').Router();
 const rateLimit  = require('express-rate-limit');
-const { auth }     = require('../middlewares/authMiddlewares');
+const { authFor }     = require('../middlewares/authMiddlewares');
+const reportCardsAuth = authFor('report_cards');
 const { roles }    = require('../middlewares/roles.middleware');
 const { validate } = require('../middlewares/validate.middleware');
 const { z }        = require('zod');
@@ -27,8 +28,8 @@ const publicTokenLimiter = rateLimit({
   keyGenerator:   (req) => req.ip,   // explícito — no depende de headers modificables
 });
 
-router.post('/generate',        ...auth, roles('coordinator', 'school_admin'), validate(GenerateSchema), ctrl.generateReportCards);
-router.get('/',                 ...auth, roles('coordinator', 'school_admin'), ctrl.getReportCards);
+router.post('/generate',        ...reportCardsAuth, roles('coordinator', 'school_admin'), validate(GenerateSchema), ctrl.generateReportCards);
+router.get('/',                 ...reportCardsAuth, roles('coordinator', 'school_admin'), ctrl.getReportCards);
 router.get('/public/:token',    publicTokenLimiter, ctrl.getPublicReportCard);
 
 module.exports = router;

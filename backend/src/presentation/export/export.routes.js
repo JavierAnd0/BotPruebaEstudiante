@@ -3,7 +3,8 @@
 const router  = require('express').Router();
 const ExcelJS = require('exceljs');
 const db      = require('../../infrastructure/database/knex/config');
-const { auth }  = require('../middlewares/authMiddlewares');
+const { authFor }  = require('../middlewares/authMiddlewares');
+const exportAuth = authFor('grades');
 const { roles } = require('../middlewares/roles.middleware');
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
@@ -46,7 +47,7 @@ function sendWorkbook(res, workbook, filename) {
 // Query params: classroomId?, search?, includeInactive?
 router.get(
   '/students',
-  ...auth,
+  ...exportAuth,
   roles('coordinator', 'school_admin'),
   async (req, res, next) => {
     try {
@@ -137,7 +138,7 @@ router.get(
 // Query params: classroomId (required), periodId (required)
 router.get(
   '/consolidation',
-  ...auth,
+  ...exportAuth,
   roles('coordinator', 'school_admin'),
   async (req, res, next) => {
     try {
@@ -217,7 +218,7 @@ router.get(
 // Query params: classroomId (required), periodId (required)
 router.get(
   '/attendance',
-  ...auth,
+  ...exportAuth,
   roles('coordinator', 'school_admin'),
   async (req, res, next) => {
     try {

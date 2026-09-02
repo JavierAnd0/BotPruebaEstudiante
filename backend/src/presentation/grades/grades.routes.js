@@ -1,7 +1,8 @@
 'use strict';
 
 const router = require('express').Router();
-const { auth }  = require('../middlewares/authMiddlewares');
+const { authFor }  = require('../middlewares/authMiddlewares');
+const gradesAuth = authFor('grades');
 const { roles } = require('../middlewares/roles.middleware');
 const { validate }               = require('../middlewares/validate.middleware');
 const { BulkGradesSchema, GradeQuerySchema } = require('./grades.schema');
@@ -15,8 +16,8 @@ const { requireGradeWindow } = require('../middlewares/requireOpenPeriod.middlew
  */
 router.post(
   '/bulk',
-  ...auth,
-  roles('teacher', 'coordinator', 'school_admin'),
+  ...gradesAuth,
+  roles('teacher', 'school_admin'),   // el coordinador tiene vista de solo lectura
   validate(BulkGradesSchema),
   requireGradeWindow,
   ctrl.bulkSave
@@ -28,7 +29,7 @@ router.post(
  */
 router.get(
   '/',
-  ...auth,
+  ...gradesAuth,
   roles('teacher', 'coordinator', 'school_admin'),
   validate(GradeQuerySchema, 'query'),
   ctrl.getGrades
@@ -41,7 +42,7 @@ router.get(
  */
 router.get(
   '/my-assignments',
-  ...auth,
+  ...gradesAuth,
   roles('teacher', 'coordinator', 'school_admin'),
   async (req, res, next) => {
     try {
@@ -80,7 +81,7 @@ router.get(
  */
 router.get(
   '/entry-status',
-  ...auth,
+  ...gradesAuth,
   roles('coordinator', 'school_admin'),
   ctrl.getEntryStatus
 );
@@ -93,7 +94,7 @@ router.get(
  */
 router.get(
   '/coordinator-view',
-  ...auth,
+  ...gradesAuth,
   roles('coordinator', 'school_admin'),
   async (req, res, next) => {
     try {

@@ -38,6 +38,7 @@ const reportCardsRouter   = require('./presentation/report-cards/report-cards.ro
 const deliveryRouter      = require('./presentation/delivery/delivery.routes');
 const portalRouter        = require('./presentation/portal/portal.routes');
 const exportRouter        = require('./presentation/export/export.routes');
+const geoRouter           = require('./presentation/geo/geo.routes');
 
 const app = express();
 
@@ -51,7 +52,8 @@ app.use(express.json({ limit: '10mb' }));   // limite para imágenes en base64
 app.use(express.urlencoded({ extended: true }));
 
 // ─── Rate limiting ────────────────────────────────────────────────────────────
-app.use('/api/v1/auth', getAuthLimiter());
+app.use('/api/v1/auth/request-link', getAuthLimiter());
+app.use('/api/v1/auth/verify', getAuthLimiter());
 app.use('/api/v1/comments/generate', getAILimiter());
 app.use('/api/v1', getGeneralLimiter());
 
@@ -72,6 +74,7 @@ app.use('/api/v1/report-cards',  reportCardsRouter);
 app.use('/api/v1/delivery',      deliveryRouter);
 app.use('/api/v1/portal',        portalRouter);
 app.use('/api/v1/export',        exportRouter);
+app.use('/api/v1/geo',           geoRouter);
 
 // Static file serving para PDFs en desarrollo local
 // En producción los PDFs deben servirse desde Cloudflare R2 con URLs firmadas.

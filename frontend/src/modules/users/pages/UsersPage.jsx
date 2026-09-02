@@ -110,7 +110,7 @@ function UserForm({ user, classrooms, subjects, onSaved, onClose, showToast }) {
           role: form.role, phoneWhatsapp: form.phoneWhatsapp || null,
           assignments: validAssignments,
         });
-        showToast(`Usuario creado. Contraseña temporal: ${res.data?.defaultPassword}`);
+        showToast(res.data?.message || 'Usuario creado. Se le envió un enlace de acceso.');
       }
       onSaved();
     } catch (err) {
@@ -330,14 +330,14 @@ function StaffTab({ showToast }) {
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
-  const handleResetPassword = async (user) => {
-    if (!window.confirm(`¿Restablecer contraseña de ${user.first_name} ${user.last_name}?`)) return;
+  const handleSendLink = async (user) => {
+    if (!window.confirm(`¿Enviar un enlace de acceso a ${user.first_name} ${user.last_name}?`)) return;
     setActionId(user.id);
     try {
-      const res = await usersApi.resetPassword(user.id);
-      showToast(res.data?.message || 'Contraseña restablecida.');
+      const res = await usersApi.sendLink(user.id);
+      showToast(res.data?.message || 'Enlace de acceso enviado.');
     } catch (err) {
-      showToast(err.response?.data?.error || 'Error al restablecer contraseña.', 'error');
+      showToast(err.response?.data?.error || 'Error al enviar el enlace.', 'error');
     } finally { setActionId(null); }
   };
 
@@ -413,12 +413,12 @@ function StaffTab({ showToast }) {
           <button className="btn-action-edit" onClick={() => setModal(row)}>Editar</button>
           <button
             className="btn-action border-amber-200 text-amber-600 hover:bg-amber-50"
-            onClick={() => handleResetPassword(row)}
+            onClick={() => handleSendLink(row)}
             disabled={actionId === row.id || !row.is_active}
-            title="Restablecer contraseña"
+            title="Enviar enlace de acceso"
           >
             {actionId === row.id ? <Spinner small /> : <KeyRound size={12} />}
-            Reset pwd
+            Enviar enlace
           </button>
           <button
             className={row.is_active ? 'btn-action-danger' : 'btn-action-success'}
@@ -563,14 +563,14 @@ function ParentsTab({ showToast }) {
     } finally { setActionId(null); }
   };
 
-  const handleResetPassword = async (parent) => {
-    if (!window.confirm(`¿Restablecer contraseña de ${parent.first_name} ${parent.last_name} a su número de cédula?`)) return;
+  const handleSendLink = async (parent) => {
+    if (!window.confirm(`¿Enviar un enlace de acceso a ${parent.first_name} ${parent.last_name}?`)) return;
     setActionId(parent.id);
     try {
-      const res = await apiClient.post(`/users/parents/${parent.id}/reset-password`);
-      showToast(res.data?.message || 'Contraseña restablecida.');
+      const res = await apiClient.post(`/users/parents/${parent.id}/send-link`);
+      showToast(res.data?.message || 'Enlace de acceso enviado.');
     } catch (err) {
-      showToast(err.response?.data?.error || 'Error al restablecer contraseña.', 'error');
+      showToast(err.response?.data?.error || 'Error al enviar el enlace.', 'error');
     } finally { setActionId(null); }
   };
 
@@ -625,12 +625,12 @@ function ParentsTab({ showToast }) {
         <div className="flex items-center justify-end gap-1.5">
           <button
             className="btn-action border-amber-200 text-amber-600 hover:bg-amber-50"
-            onClick={() => handleResetPassword(row)}
+            onClick={() => handleSendLink(row)}
             disabled={actionId === row.id || !row.is_active}
-            title="Restablecer contraseña al CC"
+            title="Enviar enlace de acceso"
           >
             {actionId === row.id ? <Spinner small /> : <KeyRound size={12} />}
-            Reset pwd
+            Enviar enlace
           </button>
           <button
             className={row.is_active ? 'btn-action-danger' : 'btn-action-success'}

@@ -78,6 +78,16 @@ class AttendanceRepository {
   async update(id, data, schoolId) { throw new Error('Not implemented'); }
 
   /**
+   * Panorama de asistencia de todo el colegio en un período (vista del coordinador).
+   * @param {object} params
+   * @param {string} params.schoolId
+   * @param {string} params.periodId
+   * @returns {Promise<{ classrooms: object[] }>}
+   */
+  // eslint-disable-next-line no-unused-vars
+  async getSchoolOverview(params) { throw new Error('Not implemented'); }
+
+  /**
    * Estudiantes con inasistencias injustificadas por encima de un umbral
    * @param {object} params
    * @param {string} params.schoolId

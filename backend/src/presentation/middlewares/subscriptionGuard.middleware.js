@@ -5,7 +5,8 @@ const db = require('../../infrastructure/database/knex/config');
 /**
  * Middleware: verifica que el colegio del request tenga una suscripción activa.
  *
- * Debe ejecutarse DESPUÉS de tenantMiddleware (que inyecta req.schoolId).
+ * Debe ejecutarse DESPUÉS de `tenantMiddleware` y, preferiblemente, de
+ * `loadSchoolContext` (usa `req.school` si está disponible y evita una query).
  * Superadmins y rutas sin schoolId siempre pasan.
  *
  * Códigos de error:
@@ -14,14 +15,16 @@ const db = require('../../infrastructure/database/knex/config');
  *   402 TRIAL_EXPIRED           — prueba gratuita vencida
  */
 async function subscriptionGuard(req, res, next) {
-  // Sin contexto de colegio → superadmin o ruta pública; dejar pasar
-  if (!req.schoolId) return next();
+  if (!req.schoolId) return next(); // superadmin o ruta pública
 
   try {
-    const school = await db('schools')
-      .where({ id: req.schoolId })
-      .select('name', 'subscription_status', 'trial_ends_at')
-      .first();
+    let school = req.school;
+    if (!school) {
+      school = await db('schools')
+        .where({ id: req.schoolId })
+        .select('name', 'subscription_status', 'trial_ends_at')
+        .first();
+    }
 
     if (!school) return next(); // el tenantMiddleware ya valida la existencia
 

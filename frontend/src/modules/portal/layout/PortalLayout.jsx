@@ -1,10 +1,10 @@
 import { Outlet, useNavigate } from 'react-router-dom';
 import { GraduationCap, LogOut, User } from 'lucide-react';
-import { useFirebaseAuth } from '../../auth/hooks/useFirebaseAuth';
+import { useAuth } from '../../auth/hooks/useAuth';
 import useAuthStore from '../../auth/store/auth.store';
 
 export default function PortalLayout() {
-  const { logout } = useFirebaseAuth();
+  const { logout } = useAuth();
   const { user }   = useAuthStore();
   const navigate   = useNavigate();
 

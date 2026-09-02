@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * Middleware: inyecta req.schoolId desde el custom claim de Firebase.
- * Debe ejecutarse DESPUÉS de firebaseAuthMiddleware.
+ * Middleware: inyecta req.schoolId a partir del colegio del usuario autenticado.
+ * Debe ejecutarse DESPUÉS de `authenticate`.
  *
  * Garantiza multi-tenancy: todos los controladores y repositorios
  * deben usar req.schoolId para filtrar datos. Un docente o coordinador

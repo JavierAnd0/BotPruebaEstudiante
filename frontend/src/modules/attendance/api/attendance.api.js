@@ -29,6 +29,10 @@ export const attendanceApi = {
   getAlerts: (periodId, threshold = 3) =>
     apiClient.get('/attendance/alerts', { params: { periodId, threshold } }),
 
+  /** Panorama de asistencia del colegio (coordinador, solo lectura) */
+  getOverview: (periodId) =>
+    apiClient.get('/attendance/overview', { params: { periodId } }),
+
   /** Actualizar/justificar un registro */
   update: (id, data) =>
     apiClient.put(`/attendance/${id}`, data),

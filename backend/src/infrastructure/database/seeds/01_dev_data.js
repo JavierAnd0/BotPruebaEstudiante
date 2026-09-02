@@ -5,9 +5,9 @@
  * Crea: 1 colegio, estructura académica 2026, 3 docentes, 1 coordinador,
  * 5 asignaturas, 2 grupos (9A y 9B), 20 estudiantes.
  *
- * IMPORTANTE: Este seed usa firebase_uid ficticios.
- * En desarrollo, crear los usuarios reales en Firebase Console y
- * actualizar los firebase_uid aquí o usar el endpoint /auth/register-user.
+ * Autenticación passwordless: los usuarios no tienen contraseña.
+ * Para iniciar sesión en desarrollo, genera un magic link con:
+ *   node scripts/bootstrap-admin.js <email> <rol> [--school=san-jose-demo]
  */
 
 const { v4: uuidv4 } = require('uuid');
@@ -46,6 +46,7 @@ exports.seed = async (knex) => {
   await knex('school_siee_config').insert({ school_id: schoolId });
 
   // ─── Usuarios ──────────────────────────────────────────────────────────────
+  const superAdminId = uuidv4();
   const coordId  = uuidv4();
   const teacher1 = uuidv4();
   const teacher2 = uuidv4();
@@ -53,9 +54,16 @@ exports.seed = async (knex) => {
 
   await knex('users').insert([
     {
+      id:         superAdminId,
+      school_id:  null,
+      email:      'superadmin@saascolegio.co',
+      first_name: 'Super',
+      last_name:  'Admin',
+      role:       'superadmin',
+    },
+    {
       id:           coordId,
       school_id:    schoolId,
-      firebase_uid: 'DEV_COORD_UID_001',   // reemplazar con UID real de Firebase
       email:        'coordinador@sanjose.edu.co',
       first_name:   'Ana',
       last_name:    'Martínez',
@@ -65,7 +73,6 @@ exports.seed = async (knex) => {
     {
       id:           teacher1,
       school_id:    schoolId,
-      firebase_uid: 'DEV_TEACHER_UID_001',
       email:        'docente.matematicas@sanjose.edu.co',
       first_name:   'Carlos',
       last_name:    'Pérez',
@@ -75,7 +82,6 @@ exports.seed = async (knex) => {
     {
       id:           teacher2,
       school_id:    schoolId,
-      firebase_uid: 'DEV_TEACHER_UID_002',
       email:        'docente.lenguaje@sanjose.edu.co',
       first_name:   'María',
       last_name:    'González',
@@ -84,7 +90,6 @@ exports.seed = async (knex) => {
     {
       id:           teacher3,
       school_id:    schoolId,
-      firebase_uid: 'DEV_TEACHER_UID_003',
       email:        'docente.ciencias@sanjose.edu.co',
       first_name:   'Jorge',
       last_name:    'Rodríguez',
@@ -191,8 +196,9 @@ exports.seed = async (knex) => {
 
   console.log('✅ Seed completado:');
   console.log(`   Colegio: ${schoolId}`);
-  console.log(`   Coordinador UID Firebase: DEV_COORD_UID_001`);
-  console.log(`   Docente 1 UID Firebase: DEV_TEACHER_UID_001`);
+  console.log(`   Superadmin: superadmin@saascolegio.co`);
+  console.log(`   Coordinador: coordinador@sanjose.edu.co`);
   console.log(`   Período activo: ${periodIds[0]} (Primer Período 2026)`);
   console.log(`   Grupos: 9A (${classroom9A}), 9B (${classroom9B})`);
+  console.log('   → Inicia sesión con: node scripts/bootstrap-admin.js <email> <rol> --school=san-jose-demo');
 };

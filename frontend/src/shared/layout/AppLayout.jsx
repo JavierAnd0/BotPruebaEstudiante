@@ -5,33 +5,34 @@ import {
   Sparkles, FileText, Send, Settings, Users, GraduationCap, LogOut,
   BookOpen, UserCog, BarChart2, Menu, CalendarDays,
 } from 'lucide-react';
-import { useFirebaseAuth } from '../../modules/auth/hooks/useFirebaseAuth';
+
 import useAuthStore from '../../modules/auth/store/auth.store';
+import { useAuth } from '../../modules/auth/hooks/useAuth';
 
 const ROLE_MENUS = {
   coordinator: [
-    { to: '/app/dashboard',          Icon: LayoutDashboard, label: 'Dashboard' },
-    { to: '/app/attendance',         Icon: ClipboardList,   label: 'Asistencia' },
-    { to: '/app/coordinator/grades', Icon: BarChart2,       label: 'Notas' },
+    { to: '/app/dashboard',              Icon: LayoutDashboard, label: 'Dashboard' },
+    { to: '/app/coordinator/attendance', Icon: ClipboardList,   label: 'Asistencia',        mod: 'attendance' },
+    { to: '/app/coordinator/grades', Icon: BarChart2,       label: 'Notas',                 mod: 'grades' },
     { to: '/app/students',           Icon: GraduationCap,   label: 'Estudiantes' },
     { to: '/app/academic',           Icon: BookOpen,        label: 'Estructura Académica' },
     { to: '/app/periods',            Icon: CalendarDays,    label: 'Calendario / Períodos' },
     { to: '/app/assignments',        Icon: UserCog,         label: 'Asignaciones' },
     { to: '/app/admin/users',        Icon: Users,           label: 'Usuarios' },
-    { to: '/app/consolidation',      Icon: TrendingUp,      label: 'Consolidación' },
-    { to: '/app/comments',           Icon: Sparkles,        label: 'Comentarios IA' },
-    { to: '/app/report-cards',       Icon: FileText,        label: 'Boletines' },
-    { to: '/app/delivery',           Icon: Send,            label: 'Entrega' },
+    { to: '/app/consolidation',      Icon: TrendingUp,      label: 'Consolidación',         mod: 'consolidation' },
+    { to: '/app/comments',           Icon: Sparkles,        label: 'Comentarios IA',        mod: 'comments' },
+    { to: '/app/report-cards',       Icon: FileText,        label: 'Boletines',             mod: 'report_cards' },
+    { to: '/app/delivery',           Icon: Send,            label: 'Entrega',               mod: 'delivery' },
   ],
   teacher: [
     { to: '/app/teacher/dashboard', Icon: LayoutDashboard, label: 'Dashboard' },
-    { to: '/app/attendance',        Icon: ClipboardList,   label: 'Asistencia' },
-    { to: '/app/grades',            Icon: PenSquare,       label: 'Notas' },
-    { to: '/app/comments',          Icon: Sparkles,        label: 'Mis comentarios' },
+    { to: '/app/attendance',        Icon: ClipboardList,   label: 'Asistencia',      mod: 'attendance' },
+    { to: '/app/grades',            Icon: PenSquare,       label: 'Notas',           mod: 'grades' },
+    { to: '/app/comments',          Icon: Sparkles,        label: 'Mis comentarios', mod: 'comments' },
   ],
   school_admin: [
-    { to: '/app/dashboard',      Icon: LayoutDashboard, label: 'Dashboard' },
-    { to: '/app/attendance',     Icon: ClipboardList,   label: 'Asistencia' },
+    { to: '/app/dashboard',              Icon: LayoutDashboard, label: 'Dashboard' },
+    { to: '/app/coordinator/attendance', Icon: ClipboardList,   label: 'Asistencia', mod: 'attendance' },
     { to: '/app/students',       Icon: GraduationCap,   label: 'Estudiantes' },
     { to: '/app/academic',       Icon: BookOpen,        label: 'Estructura Académica' },
     { to: '/app/assignments',    Icon: UserCog,         label: 'Asignaciones' },
@@ -44,12 +45,13 @@ const ROLE_MENUS = {
 };
 
 export default function AppLayout() {
-  const { logout }   = useFirebaseAuth();
+  const { logout, modules } = useAuth();
   const { user }     = useAuthStore();
   const navigate     = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
 
-  const menuItems = ROLE_MENUS[user?.role] || [];
+  const menuItems = (ROLE_MENUS[user?.role] || [])
+    .filter((i) => !i.mod || (modules || []).includes(i.mod));
 
   const handleLogout = async () => {
     await logout();

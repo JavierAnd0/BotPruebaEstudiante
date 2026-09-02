@@ -8,11 +8,11 @@
  */
 
 const router = require('express').Router();
-const { auth }  = require('../middlewares/authMiddlewares');
-const { roles } = require('../middlewares/roles.middleware');
-const db        = require('../../infrastructure/database/knex/config');
+const { authFor } = require('../middlewares/authMiddlewares');
+const { roles }   = require('../middlewares/roles.middleware');
+const db          = require('../../infrastructure/database/knex/config');
 
-const parentAuth = [...auth, roles('parent')];
+const parentAuth = [...authFor('portal'), roles('parent')];
 
 // ─── Helper: verifica que el padre tenga acceso al estudiante ─────────────────
 

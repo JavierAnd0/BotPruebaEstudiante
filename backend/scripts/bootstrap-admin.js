@@ -1,59 +1,56 @@
 'use strict';
 
 /**
- * Script de bootstrap para desarrollo.
+ * Bootstrap de acceso para desarrollo / primer arranque.
  *
  * Uso:
- *   node scripts/bootstrap-admin.js <FIREBASE_UID> <EMAIL>
+ *   node scripts/bootstrap-admin.js <EMAIL> [rol] [--school=<slug|uuid>]
  *
- * Ejemplo:
- *   node scripts/bootstrap-admin.js abc123XYZ... coordinador@sanjose.edu.co
+ * Ejemplos:
+ *   node scripts/bootstrap-admin.js admin@plataforma.co superadmin
+ *   node scripts/bootstrap-admin.js coordinador@sanjose.edu.co coordinator --school=san-jose-demo
  *
  * Qué hace:
- *  1. Crea (o reutiliza) el colegio demo en PostgreSQL
- *  2. Inserta (o actualiza) el registro de usuario vinculando el UID real
- *  3. Asigna los custom claims en Firebase (schoolId + role = coordinator)
- *
- * Después de correrlo, el usuario debe cerrar sesión y volver a entrar
- * para que el token se refresque con los nuevos claims.
+ *   1. Crea (o reutiliza) el usuario con ese email y rol.
+ *   2. Para roles de colegio, lo asocia al colegio indicado (o al colegio demo).
+ *   3. Genera un magic link válido e imprime la URL para iniciar sesión
+ *      sin necesidad de un servidor SMTP.
  */
 
 require('dotenv').config({ path: require('path').join(__dirname, '../.env') });
 
-const admin = require('firebase-admin');
-const { v4: uuidv4 } = require('uuid');
+const knex = require('../src/infrastructure/database/knex/config');
+const { generateRawToken, expiryFromMinutes, hashToken } = require('../src/domain/auth/tokens');
+const config = require('../src/config/auth');
 
-// ─── Validar argumentos ────────────────────────────────────────────────────
-const [, , firebaseUid, email] = process.argv;
+const VALID_ROLES = ['superadmin', 'school_admin', 'coordinator', 'teacher'];
 
-if (!firebaseUid || !email) {
-  console.error('\n❌  Uso: node scripts/bootstrap-admin.js <FIREBASE_UID> <EMAIL>\n');
-  console.error('   El FIREBASE_UID lo encuentra en Firebase Console → Authentication → Users\n');
+const args = process.argv.slice(2);
+const email = (args.find(a => !a.startsWith('--')) || '').trim().toLowerCase();
+const role  = args.filter(a => !a.startsWith('--'))[1] || 'superadmin';
+const schoolArg = (args.find(a => a.startsWith('--school=')) || '').split('=')[1];
+
+if (!email || !VALID_ROLES.includes(role)) {
+  console.error('\n❌  Uso: node scripts/bootstrap-admin.js <EMAIL> [%s] [--school=<slug|uuid>]\n', VALID_ROLES.join('|'));
   process.exit(1);
 }
 
-// ─── Inicializar Firebase Admin ────────────────────────────────────────────
-admin.initializeApp({
-  credential: admin.credential.cert({
-    projectId:   process.env.FIREBASE_PROJECT_ID,
-    clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-    privateKey:  process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n'),
-  }),
-});
+async function resolveSchoolId() {
+  if (role === 'superadmin') return null;
 
-// ─── Inicializar Knex ──────────────────────────────────────────────────────
-const knex = require('../src/infrastructure/database/knex/config');
+  if (schoolArg) {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(schoolArg);
+    const school = await knex('schools')
+      .where(isUuid ? { id: schoolArg } : { slug: schoolArg })
+      .first();
+    if (!school) throw new Error(`No existe un colegio con slug/id "${schoolArg}".`);
+    return school.id;
+  }
 
-async function bootstrap() {
-  console.log('\n🚀  Iniciando bootstrap de administrador...\n');
-
-  // 1. Colegio demo
+  // Colegio demo por defecto
   let school = await knex('schools').where({ slug: 'san-jose-demo' }).first();
-
   if (!school) {
-    const schoolId = uuidv4();
-    await knex('schools').insert({
-      id:                  schoolId,
+    const [row] = await knex('schools').insert({
       name:                'Colegio San José Demo',
       slug:                'san-jose-demo',
       nit:                 '900123456-1',
@@ -64,67 +61,54 @@ async function bootstrap() {
       subscription_plan:   'trial',
       subscription_status: 'trial',
       trial_ends_at:       new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+    }).returning('*');
+    school = row;
+    await knex('school_siee_config').insert({ school_id: school.id }).catch(() => {});
+    console.log(`   ✅  Colegio demo creado: ${school.name} (${school.id})`);
+  }
+  return school.id;
+}
+
+async function bootstrap() {
+  console.log('\n🚀  Bootstrap de acceso\n');
+
+  const schoolId = await resolveSchoolId();
+
+  let user = await knex('users').whereRaw('lower(email) = ?', [email]).first();
+
+  if (user) {
+    await knex('users').where({ id: user.id }).update({
+      role,
+      school_id: schoolId,
+      is_active: true,
+      updated_at: knex.fn.now(),
     });
-    await knex('school_siee_config').insert({ school_id: schoolId });
-    school = await knex('schools').where({ id: schoolId }).first();
-    console.log(`   ✅  Colegio creado: ${school.name} (${school.id})`);
+    console.log(`   ♻️   Usuario actualizado: ${email} → ${role}`);
   } else {
-    console.log(`   ♻️   Colegio existente reutilizado: ${school.name} (${school.id})`);
+    const [row] = await knex('users').insert({
+      email,
+      school_id:  schoolId,
+      first_name: 'Admin',
+      last_name:  'Bootstrap',
+      role,
+      is_active:  true,
+    }).returning('*');
+    user = row;
+    console.log(`   ✅  Usuario creado: ${email} → ${role}`);
   }
 
-  const schoolId = school.id;
-
-  // 2. Usuario en PostgreSQL
-  const existingUser = await knex('users').where({ firebase_uid: firebaseUid }).first();
-
-  if (existingUser) {
-    await knex('users')
-      .where({ firebase_uid: firebaseUid })
-      .update({ school_id: schoolId, role: 'coordinator', updated_at: knex.fn.now() });
-    console.log(`   ♻️   Usuario actualizado en DB: ${email}`);
-  } else {
-    // Intentar actualizar por email si existe con UID ficticio
-    const byEmail = await knex('users').where({ email }).first();
-    if (byEmail) {
-      await knex('users')
-        .where({ email })
-        .update({ firebase_uid: firebaseUid, school_id: schoolId, role: 'coordinator', updated_at: knex.fn.now() });
-      console.log(`   ♻️   UID actualizado para usuario existente: ${email}`);
-    } else {
-      await knex('users').insert({
-        id:           uuidv4(),
-        school_id:    schoolId,
-        firebase_uid: firebaseUid,
-        email,
-        first_name:   'Admin',
-        last_name:    'Demo',
-        role:         'coordinator',
-        is_active:    true,
-      });
-      console.log(`   ✅  Usuario creado en DB: ${email}`);
-    }
-  }
-
-  // 3. Custom claims en Firebase
-  await admin.auth().setCustomUserClaims(firebaseUid, {
-    schoolId,
-    role: 'coordinator',
+  // ─── Magic link ───────────────────────────────────────────────────────────
+  const rawToken = generateRawToken();
+  await knex('login_tokens').insert({
+    user_id:    user.id,
+    token_hash: hashToken(rawToken),
+    expires_at: expiryFromMinutes(Math.max(config.linkTtlMinutes, 60)),
   });
-  console.log(`   ✅  Custom claims asignados en Firebase:`);
-  console.log(`         schoolId → ${schoolId}`);
-  console.log(`         role     → coordinator`);
 
-  console.log('\n✅  Bootstrap completado.\n');
-  console.log('   ⚠️   Cierre sesión en el navegador y vuelva a ingresar');
-  console.log('        para que el token de Firebase se refresque con los nuevos claims.\n');
+  console.log('\n✅  Enlace de acceso (válido por al menos 60 min, un solo uso):\n');
+  console.log(`   ${config.buildVerifyUrl(rawToken)}\n`);
 }
 
 bootstrap()
-  .catch((err) => {
-    console.error('\n❌  Error durante el bootstrap:', err.message);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await knex.destroy();
-    admin.app().delete();
-  });
+  .catch((err) => { console.error('\n❌  Error:', err.message, '\n'); process.exitCode = 1; })
+  .finally(() => knex.destroy());

@@ -3,6 +3,7 @@
 const { AttendanceKnexRepository } = require('../../infrastructure/database/knex/AttendanceKnexRepository');
 const { RecordDailyAttendanceUseCase } = require('../../application/attendance/RecordDailyAttendanceUseCase');
 const { GetTeacherAttendanceDashboardUseCase } = require('../../application/attendance/GetTeacherAttendanceDashboardUseCase');
+const { GetAttendanceOverviewUseCase } = require('../../application/attendance/GetAttendanceOverviewUseCase');
 const { NotFoundError } = require('../middlewares/errorHandler.middleware');
 
 // Inyección de dependencia: el controller crea el repositorio concreto
@@ -10,6 +11,7 @@ const { NotFoundError } = require('../middlewares/errorHandler.middleware');
 const attendanceRepo = new AttendanceKnexRepository();
 const recordUseCase  = new RecordDailyAttendanceUseCase(attendanceRepo);
 const dashboardUseCase = new GetTeacherAttendanceDashboardUseCase(attendanceRepo);
+const overviewUseCase  = new GetAttendanceOverviewUseCase(attendanceRepo);
 
 /**
  * POST /api/v1/attendance/bulk
@@ -136,4 +138,20 @@ async function updateRecord(req, res, next) {
   }
 }
 
-module.exports = { bulkRecord, getAttendance, getSummary, getTeacherDashboard, getAlerts, updateRecord };
+/**
+ * GET /api/v1/attendance/overview?periodId=
+ * Panorama de asistencia del colegio para el coordinador (solo lectura).
+ */
+async function getOverview(req, res, next) {
+  try {
+    const result = await overviewUseCase.execute({
+      schoolId: req.schoolId,
+      periodId: req.query.periodId,
+    });
+    res.json({ data: result });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = { bulkRecord, getAttendance, getSummary, getTeacherDashboard, getAlerts, getOverview, updateRecord };

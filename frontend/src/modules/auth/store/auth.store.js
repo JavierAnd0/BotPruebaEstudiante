@@ -1,23 +1,33 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { ALL_MODULES } from '../../../shared/constants/modules';
 
 /**
- * Store de autenticación — persiste en localStorage para sobrevivir recargas.
- * El estado real de auth siempre se verifica contra Firebase onAuthStateChanged.
+ * Store de autenticación.
+ *
+ * Persiste en localStorage el token de sesión (opaco), el perfil del usuario y
+ * los módulos habilitados de su colegio. El token real se valida siempre contra
+ * el backend (`GET /auth/me` en el arranque, y en cada request vía interceptor).
  */
 const useAuthStore = create(
   persist(
     (set) => ({
-      user:     null,   // { uid, email, firstName, lastName, role, schoolId }
-      loading:  true,
+      user:    null,          // { id, email, firstName, lastName, role, schoolId }
+      token:   null,          // token de sesión para el header Authorization
+      modules: ALL_MODULES,   // módulos habilitados del colegio del usuario
+      loading: true,
 
-      setUser: (user) => set({ user, loading: false }),
-      clearUser: ()   => set({ user: null, loading: false }),
+      setSession: ({ token, user, modules }) =>
+        set({ token, user, modules: modules ?? ALL_MODULES, loading: false }),
+      setUser: (user, modules) =>
+        set((s) => ({ user, modules: modules ?? s.modules, loading: false })),
+      clearSession: () =>
+        set({ user: null, token: null, modules: ALL_MODULES, loading: false }),
       setLoading: (v) => set({ loading: v }),
     }),
     {
       name: 'saascolegio-auth',
-      partialize: (state) => ({ user: state.user }),
+      partialize: (state) => ({ user: state.user, token: state.token, modules: state.modules }),
     }
   )
 );

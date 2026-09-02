@@ -10,6 +10,7 @@ import apiClient from '../../../shared/api/client';
 import DataTable from '../../../shared/components/DataTable';
 import Modal    from '../../../shared/components/Modal';
 import { useToast, Toast } from '../../../shared/hooks/useToast';
+import useAuthStore from '../../auth/store/auth.store';
 import { downloadExcel } from '../../../shared/utils/exportBlob';
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
@@ -38,7 +39,7 @@ function Spinner({ small = false }) {
 
 // ─── Columnas del DataTable ───────────────────────────────────────────────────
 
-function buildColumns({ setModal, setEnrollTarget, handleToggleActive }) {
+function buildColumns({ setModal, setEnrollTarget, handleToggleActive, canDeactivate }) {
   return [
     {
       key:   'first_name',
@@ -106,12 +107,14 @@ function buildColumns({ setModal, setEnrollTarget, handleToggleActive }) {
         <div className="flex items-center justify-end gap-1.5">
           <button className="btn-action-primary" onClick={() => setEnrollTarget(row)}>Matricular</button>
           <button className="btn-action-edit"    onClick={() => setModal(row)}>Editar</button>
-          <button
-            className={row.is_active ? 'btn-action-danger' : 'btn-action-success'}
-            onClick={() => handleToggleActive(row)}
-          >
-            {row.is_active ? 'Desactivar' : 'Activar'}
-          </button>
+          {canDeactivate && (
+            <button
+              className={row.is_active ? 'btn-action-danger' : 'btn-action-success'}
+              onClick={() => handleToggleActive(row)}
+            >
+              {row.is_active ? 'Desactivar' : 'Activar'}
+            </button>
+          )}
         </div>
       ),
     },
@@ -677,7 +680,8 @@ export default function StudentsPage() {
     document.getElementById('enroll-form')?.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
   };
 
-  const columns = buildColumns({ setModal, setEnrollTarget, handleToggleActive });
+  const canDeactivate = useAuthStore(s => s.user?.role) === 'school_admin';
+  const columns = buildColumns({ setModal, setEnrollTarget, handleToggleActive, canDeactivate });
   const isEdit  = modal && modal !== 'create';
 
   // Input de archivo — siempre montado para que el ref sea estable

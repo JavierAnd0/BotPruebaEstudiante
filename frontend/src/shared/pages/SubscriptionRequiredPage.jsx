@@ -1,9 +1,10 @@
 import { useNavigate } from 'react-router-dom';
 import { ShieldAlert, LogOut } from 'lucide-react';
-import { useFirebaseAuth } from '../../modules/auth/hooks/useFirebaseAuth';
+import { useAuth } from '../../modules/auth/hooks/useAuth';
+
 
 export default function SubscriptionRequiredPage() {
-  const { logout } = useFirebaseAuth();
+  const { logout } = useAuth();
   const navigate   = useNavigate();
 
   const handleLogout = async () => {

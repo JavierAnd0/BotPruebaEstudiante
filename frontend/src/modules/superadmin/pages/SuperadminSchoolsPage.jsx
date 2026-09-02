@@ -7,6 +7,8 @@ import {
 import { superadminApi } from '../api/superadmin.api';
 import Modal from '../../../shared/components/Modal';
 import { useToast, Toast } from '../../../shared/hooks/useToast';
+import { MODULE_LABELS, ALL_MODULES } from '../../../shared/constants/modules';
+import DepartmentMunicipalitySelect from '../../../shared/components/DepartmentMunicipalitySelect';
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
 
@@ -22,10 +24,12 @@ const PLANS = ['free', 'basic', 'pro', 'enterprise'];
 const STATUS_MAP = Object.fromEntries(SUBSCRIPTION_STATUSES.map(s => [s.value, s]));
 
 const EMPTY_SCHOOL_FORM = {
-  name: '', slug: '', nit: '', daneCode: '', city: '', department: '', phone: '', primaryColor: '#666cff',
+  name: '', slug: '', nit: '', daneCode: '',
+  city: '', department: '', departmentCode: '', municipalityCode: '',
+  phone: '', primaryColor: '#666cff',
 };
 const EMPTY_ADMIN_FORM = {
-  firstName: '', lastName: '', email: '', password: '',
+  firstName: '', lastName: '', email: '',
 };
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -106,7 +110,6 @@ function CreateSchoolModal({ isOpen, onClose, onCreated, showToast }) {
     if (!adminForm.firstName.trim()) e.firstName = 'Requerido';
     if (!adminForm.lastName.trim())  e.lastName  = 'Requerido';
     if (!adminForm.email.trim())     e.email     = 'Requerido';
-    if (!adminForm.password || adminForm.password.length < 8) e.password = 'Mínimo 8 caracteres';
     return e;
   };
 
@@ -128,8 +131,10 @@ function CreateSchoolModal({ isOpen, onClose, onCreated, showToast }) {
         slug:         schoolForm.slug,
         nit:          schoolForm.nit         || undefined,
         daneCode:     schoolForm.daneCode    || undefined,
-        city:         schoolForm.city        || undefined,
-        department:   schoolForm.department  || undefined,
+        city:             schoolForm.city             || undefined,
+        department:       schoolForm.department       || undefined,
+        departmentCode:   schoolForm.departmentCode   || undefined,
+        municipalityCode: schoolForm.municipalityCode || undefined,
         phone:        schoolForm.phone       || undefined,
         primaryColor: schoolForm.primaryColor,
       });
@@ -140,7 +145,6 @@ function CreateSchoolModal({ isOpen, onClose, onCreated, showToast }) {
         firstName: adminForm.firstName,
         lastName:  adminForm.lastName,
         email:     adminForm.email,
-        password:  adminForm.password,
         role:      'school_admin',
         schoolId:  school.id,
       });
@@ -211,13 +215,20 @@ function CreateSchoolModal({ isOpen, onClose, onCreated, showToast }) {
                   <label className="block text-sm font-medium text-gray-700 mb-1">Código DANE</label>
                   <input value={schoolForm.daneCode} onChange={e => setS('daneCode', e.target.value)} className="input" placeholder="05001000001" />
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Municipio</label>
-                  <input value={schoolForm.city} onChange={e => setS('city', e.target.value)} className="input" placeholder="Medellín" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Departamento</label>
-                  <input value={schoolForm.department} onChange={e => setS('department', e.target.value)} className="input" placeholder="Antioquia" />
+                <div className="sm:col-span-2">
+                  <DepartmentMunicipalitySelect
+                    departmentCode={schoolForm.departmentCode}
+                    municipalityCode={schoolForm.municipalityCode}
+                    onChange={({ departmentCode, departmentName, municipalityCode, municipalityName }) =>
+                      setSchoolForm(f => ({
+                        ...f,
+                        departmentCode,
+                        municipalityCode,
+                        department: departmentName,
+                        city:       municipalityName,
+                      }))
+                    }
+                  />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Teléfono</label>
@@ -270,11 +281,9 @@ function CreateSchoolModal({ isOpen, onClose, onCreated, showToast }) {
                   {errors.email && <p className="text-xs text-red-500 mt-1">{errors.email}</p>}
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Contraseña Inicial <span className="text-red-500">*</span></label>
-                  <input type="password" value={adminForm.password} onChange={e => setA('password', e.target.value)}
-                    className={`input ${errors.password ? 'border-red-400' : ''}`} placeholder="Mínimo 8 caracteres" />
-                  {errors.password && <p className="text-xs text-red-500 mt-1">{errors.password}</p>}
-                  <p className="text-xs text-gray-400 mt-1">El administrador puede cambiarla en su primer inicio de sesión.</p>
+                  <p className="text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded-lg p-3">
+                    El administrador recibirá un enlace de acceso en este correo. El sistema no usa contraseñas.
+                  </p>
                 </div>
               </div>
               <div className="flex justify-between items-center pt-2">
@@ -301,6 +310,26 @@ function SchoolRow({ school, onSubscriptionUpdate, showToast }) {
   const [subPlan,   setSubPlan]   = useState(school.subscription_plan   || 'free');
   const [saving,    setSaving]    = useState(false);
   const [dirty,     setDirty]     = useState(false);
+  const [modules,   setModules]   = useState(school.enabled_modules || ALL_MODULES);
+  const [modDirty,  setModDirty]  = useState(false);
+  const [modSaving, setModSaving] = useState(false);
+
+  const toggleModule = (key) => {
+    setModules((cur) => cur.includes(key) ? cur.filter(k => k !== key) : [...cur, key]);
+    setModDirty(true);
+  };
+
+  const handleSaveModules = async () => {
+    setModSaving(true);
+    try {
+      const res = await superadminApi.updateModules(school.id, modules);
+      onSubscriptionUpdate(school.id, res.data.data);
+      setModDirty(false);
+      showToast('Módulos actualizados.');
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Error al actualizar módulos.', 'error');
+    } finally { setModSaving(false); }
+  };
 
   const handleSaveSubscription = async () => {
     setSaving(true);
@@ -449,6 +478,40 @@ function SchoolRow({ school, onSubscriptionUpdate, showToast }) {
                   )}
                 </div>
               </div>
+            </div>
+
+            {/* Módulos habilitados */}
+            <div className="mt-5 pt-4 border-t border-indigo-100/60" onClick={e => e.stopPropagation()}>
+              <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Módulos habilitados</h4>
+              <div className="flex flex-wrap gap-2">
+                {ALL_MODULES.map((key) => {
+                  const on = modules.includes(key);
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => toggleModule(key)}
+                      className={`px-3 py-1.5 rounded-lg border-2 text-xs font-semibold transition-all ${
+                        on
+                          ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                          : 'bg-white border-gray-100 text-gray-400 hover:border-gray-200'
+                      }`}
+                    >
+                      {on ? '✓ ' : ''}{MODULE_LABELS[key]}
+                    </button>
+                  );
+                })}
+              </div>
+              {modDirty && (
+                <button
+                  onClick={handleSaveModules}
+                  disabled={modSaving}
+                  className="btn-primary justify-center text-sm mt-3"
+                >
+                  {modSaving ? <Spinner size={14} /> : <Save size={14} />}
+                  {modSaving ? 'Guardando…' : 'Guardar módulos'}
+                </button>
+              )}
             </div>
           </td>
         </tr>

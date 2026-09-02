@@ -5,6 +5,7 @@ import {
   Loader2, ToggleLeft, ToggleRight, Mail, Eye, EyeOff,
 } from 'lucide-react';
 import { configApi } from '../api/config.api';
+import DepartmentMunicipalitySelect from '../../../shared/components/DepartmentMunicipalitySelect';
 
 // ─── Constantes ───────────────────────────────────────────────────────────────
 
@@ -87,8 +88,10 @@ function ProfileTab({ school, onSchoolUpdate }) {
       name:          school.name          || '',
       nit:           school.nit           || '',
       dane_code:     school.dane_code     || '',
-      city:          school.city          || '',
-      department:    school.department    || '',
+      city:              school.city              || '',
+      department:        school.department        || '',
+      department_code:   school.department_code   || '',
+      municipality_code: school.municipality_code || '',
       phone:         school.phone         || '',
       address:       school.address       || '',
       logo_url:      school.logo_url      || '',
@@ -136,12 +139,23 @@ function ProfileTab({ school, onSchoolUpdate }) {
           <FieldGroup label="Código DANE" hint="11 dígitos">
             <input value={form.dane_code} onChange={e => set('dane_code', e.target.value)} className="input" placeholder="05001000001" />
           </FieldGroup>
-          <FieldGroup label="Municipio">
-            <input value={form.city} onChange={e => set('city', e.target.value)} className="input" placeholder="Medellín" />
-          </FieldGroup>
-          <FieldGroup label="Departamento">
-            <input value={form.department} onChange={e => set('department', e.target.value)} className="input" placeholder="Antioquia" />
-          </FieldGroup>
+          <div className="sm:col-span-2">
+            <DepartmentMunicipalitySelect
+              departmentCode={form.department_code}
+              municipalityCode={form.municipality_code}
+              onChange={({ departmentCode, departmentName, municipalityCode, municipalityName }) => {
+                setForm(f => ({
+                  ...f,
+                  department_code:   departmentCode,
+                  municipality_code: municipalityCode,
+                  department:        departmentName,
+                  city:              municipalityName,
+                }));
+                setSaved(false);
+                setError('');
+              }}
+            />
+          </div>
           <FieldGroup label="Teléfono">
             <input value={form.phone} onChange={e => set('phone', e.target.value)} className="input" placeholder="+57 4 123 4567" />
           </FieldGroup>

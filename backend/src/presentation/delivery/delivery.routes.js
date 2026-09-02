@@ -1,7 +1,8 @@
 'use strict';
 
 const router = require('express').Router();
-const { auth }  = require('../middlewares/authMiddlewares');
+const { authFor }  = require('../middlewares/authMiddlewares');
+const deliveryAuth = authFor('delivery');
 const { roles } = require('../middlewares/roles.middleware');
 const { validate } = require('../middlewares/validate.middleware');
 const { z }     = require('zod');
@@ -13,7 +14,7 @@ const SendSchema = z.object({
   channel:     z.enum(['email', 'whatsapp']).default('email'),
 });
 
-router.post('/send',  ...auth, roles('coordinator', 'school_admin'), validate(SendSchema), ctrl.sendReportCards);
-router.get('/status', ...auth, roles('coordinator', 'school_admin'), ctrl.getDeliveryStatus);
+router.post('/send',  ...deliveryAuth, roles('coordinator', 'school_admin'), validate(SendSchema), ctrl.sendReportCards);
+router.get('/status', ...deliveryAuth, roles('coordinator', 'school_admin'), ctrl.getDeliveryStatus);
 
 module.exports = router;
