@@ -74,9 +74,75 @@ const StudentQuerySchema = z.object({
   search:          z.string().trim().max(100).optional(),
 });
 
+// ─── Importación masiva: validación por fila ─────────────────────────────────
+
+const IMPORT_ROW_FIELDS = ['lastName', 'firstName', 'documentType', 'documentNumber', 'parentName', 'parentPhone'];
+
+/**
+ * Normaliza y valida una fila del borrador de importación.
+ *
+ * @param {object} raw    fila cruda (strings)
+ * @param {object} ctx
+ * @param {Set<string>}   ctx.schoolDocs  documentos ya existentes en el colegio
+ * @param {Map<string,number>} ctx.fileDocs  documento → cuántas veces aparece en el archivo
+ * @returns {{ clean: object, status: 'valid'|'error'|'duplicate', errors: Array<{field,message}> }}
+ */
+function validateImportRow(raw, { schoolDocs = new Set(), fileDocs = new Map() } = {}) {
+  const errors = [];
+  const s = (v) => String(v ?? '').trim();
+
+  const clean = {
+    lastName:       s(raw.lastName),
+    firstName:      s(raw.firstName),
+    documentType:   s(raw.documentType).toUpperCase() || 'TI',
+    documentNumber: s(raw.documentNumber).replace(/\s+/g, ''),
+    parentName:     s(raw.parentName) || null,
+    parentPhone:    s(raw.parentPhone) || null,
+  };
+
+  if (!clean.lastName)  errors.push({ field: 'lastName',  message: 'Apellidos requeridos.' });
+  else if (clean.lastName.length > 100) errors.push({ field: 'lastName', message: 'Máximo 100 caracteres.' });
+
+  if (!clean.firstName) errors.push({ field: 'firstName', message: 'Nombres requeridos.' });
+  else if (clean.firstName.length > 100) errors.push({ field: 'firstName', message: 'Máximo 100 caracteres.' });
+
+  if (!clean.documentNumber) {
+    errors.push({ field: 'documentNumber', message: 'Número de documento requerido.' });
+  } else if (!/^[0-9]{3,30}$/.test(clean.documentNumber)) {
+    errors.push({ field: 'documentNumber', message: 'Debe tener solo dígitos (3 a 30).' });
+  }
+
+  if (!DOC_TYPES.includes(clean.documentType)) {
+    errors.push({ field: 'documentType', message: `Tipo inválido. Válidos: ${DOC_TYPES.join(', ')}.` });
+  }
+
+  if (clean.parentPhone && !PHONE_REGEX.test(clean.parentPhone)) {
+    errors.push({ field: 'parentPhone', message: 'Teléfono inválido (7 a 20 dígitos).' });
+  }
+  if (clean.parentName && clean.parentName.length > 200) {
+    errors.push({ field: 'parentName', message: 'Máximo 200 caracteres.' });
+  }
+
+  let status = errors.length ? 'error' : 'valid';
+
+  if (status === 'valid' && clean.documentNumber) {
+    if ((fileDocs.get(clean.documentNumber) || 0) > 1) {
+      errors.push({ field: 'documentNumber', message: 'Documento repetido en el archivo.' });
+      status = 'error';
+    } else if (schoolDocs.has(clean.documentNumber)) {
+      status = 'duplicate'; // ya existe en el colegio: se omite al confirmar, no bloquea
+    }
+  }
+
+  return { clean, status, errors };
+}
+
 module.exports = {
   CreateStudentSchema,
   UpdateStudentSchema,
   EnrollSchema,
   StudentQuerySchema,
+  validateImportRow,
+  DOC_TYPES,
+  IMPORT_ROW_FIELDS,
 };

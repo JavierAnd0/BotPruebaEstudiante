@@ -67,4 +67,32 @@ function getAuthLimiter() {
   });
 }
 
-module.exports = { getHelmet, getCors, getGeneralLimiter, getAILimiter, getAuthLimiter };
+/**
+ * Rate limiters para el login de estudiantes (se aplican ambos).
+ *  - Por IP + colegio + usuario: frena la fuerza bruta sobre una cuenta sin que
+ *    otra IP pueda bloquearla.
+ *  - Por IP, más holgado: frena probar una contraseña contra muchos usuarios.
+ *    Una sala de cómputo comparte IP, por eso el tope es alto.
+ */
+function getStudentLoginLimiter() {
+  const common = {
+    windowMs: 60 * 1000,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Demasiados intentos. Espere un minuto.' },
+  };
+  return [
+    rateLimit({ ...common, max: 60 }),
+    rateLimit({
+      ...common,
+      max: 8,
+      keyGenerator: (req) => {
+        const slug = String(req.body?.slug || '').trim().toLowerCase();
+        const username = String(req.body?.username || '').trim().toLowerCase();
+        return `${req.ip}:${slug}:${username}`;
+      },
+    }),
+  ];
+}
+
+module.exports = { getHelmet, getCors, getGeneralLimiter, getAILimiter, getAuthLimiter, getStudentLoginLimiter };

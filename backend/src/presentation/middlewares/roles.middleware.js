@@ -1,6 +1,6 @@
 'use strict';
 
-const VALID_ROLES = ['superadmin', 'school_admin', 'coordinator', 'teacher', 'parent'];
+const VALID_ROLES = ['superadmin', 'school_admin', 'coordinator', 'teacher', 'parent', 'student'];
 
 /**
  * Factory que genera un middleware de control de acceso por rol.

@@ -23,14 +23,24 @@ export default function ProtectedRoute({ children, allowedRoles = [], module: re
     );
   }
 
-  if (!user) return <Navigate to="/login" replace />;
+  // Destino seguro por rol cuando el acceso a la ruta actual no procede.
+  const homeFor = (role) =>
+    role === 'student' ? '/portal/home'
+      : role === 'superadmin' ? '/superadmin/schools'
+      : '/app/dashboard';
+
+  if (!user) {
+    const isPortal = typeof window !== 'undefined' &&
+      (window.location.pathname.startsWith('/portal') || window.location.pathname.startsWith('/c/'));
+    return <Navigate to={isPortal ? '/portal/login' : '/login'} replace />;
+  }
 
   if (allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
-    return <Navigate to="/app/dashboard" replace />;
+    return <Navigate to={homeFor(user.role)} replace />;
   }
 
   if (requiredModule && !(modules || []).includes(requiredModule)) {
-    return <Navigate to="/app/dashboard" replace />;
+    return <Navigate to={homeFor(user.role)} replace />;
   }
 
   return children;

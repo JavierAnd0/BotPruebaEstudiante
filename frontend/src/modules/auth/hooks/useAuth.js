@@ -21,7 +21,7 @@ function toStoreUser(row) {
  */
 export function landingPathForRole(role) {
   if (role === 'superadmin') return '/superadmin/schools';
-  if (role === 'parent')     return '/portal/home';
+  if (role === 'student')    return '/portal/home';
   return '/app';
 }
 
@@ -54,10 +54,17 @@ export function useAuthBootstrap() {
 export function useAuth() {
   const { user, token, loading, modules, setSession, clearSession } = useAuthStore();
 
-  /** Solicita un enlace de acceso. `payload` = { email } o { documentNumber }. */
+  /** Solicita un enlace de acceso para staff. `payload` = { email }. */
   const requestLink = async (payload) => {
     const { data } = await apiClient.post('/auth/request-link', payload);
     return data; // { message, devLink? }
+  };
+
+  /** Login de estudiante: usuario + contraseña, con el colegio en `slug`. */
+  const studentLogin = async ({ slug, username, password }) => {
+    const { data } = await apiClient.post('/auth/student-login', { slug, username, password });
+    setSession({ token: data.data.token, user: data.data.user, modules: data.data.modules });
+    return data.data.user;
   };
 
   /** Canjea el token del enlace por una sesión. Devuelve el usuario. */
@@ -72,5 +79,5 @@ export function useAuth() {
     clearSession();
   };
 
-  return { user, token, loading, modules, requestLink, verify, logout };
+  return { user, token, loading, modules, requestLink, studentLogin, verify, logout };
 }

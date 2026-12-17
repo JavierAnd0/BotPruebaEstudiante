@@ -1,10 +1,11 @@
 'use strict';
 
 /**
- * Portal de Padres — rutas privadas (role: parent)
+ * Portal del Estudiante — rutas privadas (role: student)
  *
- * Todas las rutas verifican que el padre autenticado esté vinculado
- * al estudiante solicitado via la tabla student_parents.
+ * Cada estudiante tiene una cuenta propia (users.student_id). El acudiente entra
+ * con ese usuario y contraseña. Todas las rutas resuelven al estudiante de la
+ * sesión; no hay parámetro :studentId.
  */
 
 const router = require('express').Router();
@@ -12,62 +13,56 @@ const { authFor } = require('../middlewares/authMiddlewares');
 const { roles }   = require('../middlewares/roles.middleware');
 const db          = require('../../infrastructure/database/knex/config');
 
-const parentAuth = [...authFor('portal'), roles('parent')];
+const studentAuth = [...authFor('portal'), roles('student')];
 
-// ─── Helper: verifica que el padre tenga acceso al estudiante ─────────────────
+// ─── Helper: estudiante de la sesión ─────────────────────────────────────────
 
-async function assertParentAccess(parentDbId, studentId, schoolId) {
-  const link = await db('student_parents')
-    .where({ parent_id: parentDbId, student_id: studentId })
-    .first();
-
-  if (!link) return null;
-
-  const student = await db('students')
-    .where({ id: studentId, school_id: schoolId, is_active: true })
-    .first();
-
-  return student || null;
+async function getSessionStudent(req) {
+  return db('students as s')
+    .join('users as u', function () {
+      this.on('u.student_id', 's.id').andOnVal('u.role', 'student');
+    })
+    .where({ 'u.id': req.user.id, 's.school_id': req.schoolId, 's.is_active': true })
+    .first('s.*');
 }
 
-// ─── GET /api/v1/portal/children ─────────────────────────────────────────────
-// Retorna los estudiantes vinculados al padre autenticado.
+// ─── GET /api/v1/portal/me ───────────────────────────────────────────────────
+// Perfil del estudiante autenticado + grupo/grado/año activo.
 
-router.get('/children', ...parentAuth, async (req, res, next) => {
+router.get('/me', ...studentAuth, async (req, res, next) => {
   try {
-    const students = await db('students as s')
-      .join('student_parents as sp', 'sp.student_id', 's.id')
+    const student = await db('students as s')
+      .join('users as u', function () {
+        this.on('u.student_id', 's.id').andOnVal('u.role', 'student');
+      })
       .leftJoin('student_classroom as sc', function () {
-        this.on('sc.student_id', 's.id')
-            .andOn('sc.enrollment_status', db.raw("'active'"));
+        this.on('sc.student_id', 's.id').andOn('sc.enrollment_status', db.raw("'active'"));
       })
       .leftJoin('classrooms as c', 'c.id', 'sc.classroom_id')
       .leftJoin('grade_levels as gl', 'gl.id', 'c.grade_level_id')
       .leftJoin('academic_years as ay', 'ay.id', 'sc.academic_year_id')
-      .where({ 'sp.parent_id': req.user.dbId, 's.school_id': req.schoolId, 's.is_active': true })
+      .where({ 'u.id': req.user.id, 's.school_id': req.schoolId, 's.is_active': true })
       .where(function () {
         this.where('ay.is_active', true).orWhereNull('ay.id');
       })
-      .select(
+      .first(
         's.id', 's.first_name', 's.last_name', 's.document_type', 's.document_number',
         's.date_of_birth', 's.gender',
-        'sp.relationship',
         'c.id as classroom_id', 'c.name as classroom_name',
         'gl.name as grade_level_name',
         'ay.name as academic_year_name',
-      )
-      .orderBy(['s.last_name', 's.first_name']);
+      );
 
-    res.json({ data: students });
+    if (!student) return res.status(404).json({ error: 'Cuenta sin estudiante asociado.' });
+    res.json({ data: student });
   } catch (err) { next(err); }
 });
 
-// ─── GET /api/v1/portal/children/:studentId/periods ──────────────────────────
-// Períodos del año académico activo para el colegio del padre.
+// ─── GET /api/v1/portal/periods ──────────────────────────────────────────────
 
-router.get('/children/:studentId/periods', ...parentAuth, async (req, res, next) => {
+router.get('/periods', ...studentAuth, async (req, res, next) => {
   try {
-    const student = await assertParentAccess(req.user.dbId, req.params.studentId, req.schoolId);
+    const student = await getSessionStudent(req);
     if (!student) return res.status(403).json({ error: 'Acceso denegado.' });
 
     const periods = await db('periods as p')
@@ -81,17 +76,16 @@ router.get('/children/:studentId/periods', ...parentAuth, async (req, res, next)
   } catch (err) { next(err); }
 });
 
-// ─── GET /api/v1/portal/children/:studentId/summary?periodId= ────────────────
+// ─── GET /api/v1/portal/summary?periodId= ────────────────────────────────────
 // Notas + asistencia del estudiante en un período dado.
 
-router.get('/children/:studentId/summary', ...parentAuth, async (req, res, next) => {
+router.get('/summary', ...studentAuth, async (req, res, next) => {
   try {
     const { periodId } = req.query;
 
-    const student = await assertParentAccess(req.user.dbId, req.params.studentId, req.schoolId);
+    const student = await getSessionStudent(req);
     if (!student) return res.status(403).json({ error: 'Acceso denegado.' });
 
-    // Período activo por defecto si no se provee
     let period;
     if (periodId) {
       period = await db('periods').where({ id: periodId, school_id: req.schoolId }).first();
@@ -106,7 +100,6 @@ router.get('/children/:studentId/summary', ...parentAuth, async (req, res, next)
 
     if (!period) return res.status(404).json({ error: 'No hay período disponible.' });
 
-    // Notas del período
     const grades = await db('grades as g')
       .join('subjects as s', 's.id', 'g.subject_id')
       .where({ 'g.student_id': student.id, 'g.period_id': period.id, 'g.school_id': req.schoolId })
@@ -117,7 +110,6 @@ router.get('/children/:studentId/summary', ...parentAuth, async (req, res, next)
       )
       .orderBy(['s.area', 's.name']);
 
-    // Resumen de asistencia del período
     const attendance = await db('attendance_period_summary')
       .where({ student_id: student.id, period_id: period.id, school_id: req.schoolId })
       .select(
@@ -126,7 +118,6 @@ router.get('/children/:studentId/summary', ...parentAuth, async (req, res, next)
       )
       .first();
 
-    // Promedio del período
     const avg = grades.length
       ? (grades.reduce((sum, g) => sum + parseFloat(g.grade_value), 0) / grades.length).toFixed(1)
       : null;
@@ -152,12 +143,12 @@ router.get('/children/:studentId/summary', ...parentAuth, async (req, res, next)
   } catch (err) { next(err); }
 });
 
-// ─── GET /api/v1/portal/children/:studentId/report-cards ─────────────────────
+// ─── GET /api/v1/portal/report-cards ─────────────────────────────────────────
 // Boletines generados para el estudiante.
 
-router.get('/children/:studentId/report-cards', ...parentAuth, async (req, res, next) => {
+router.get('/report-cards', ...studentAuth, async (req, res, next) => {
   try {
-    const student = await assertParentAccess(req.user.dbId, req.params.studentId, req.schoolId);
+    const student = await getSessionStudent(req);
     if (!student) return res.status(403).json({ error: 'Acceso denegado.' });
 
     const reportCards = await db('report_cards as rc')

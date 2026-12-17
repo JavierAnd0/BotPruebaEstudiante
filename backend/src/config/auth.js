@@ -18,10 +18,14 @@ module.exports = {
   /** Validez de la sesión, en días. */
   sessionTtlDays: parseInt(process.env.SESSION_TTL_DAYS || '30', 10),
 
-  /** Remitente de los correos de la plataforma. */
+  /**
+   * Remitente de los correos de la plataforma. Con Resend debe pertenecer a un
+   * dominio verificado; `onboarding@resend.dev` sirve para pruebas (solo entrega
+   * al correo de la propia cuenta de Resend).
+   */
   mailFrom: process.env.MAIL_FROM
     || process.env.SMTP_USER
-    || 'no-reply@saascolegio.co',
+    || (process.env.RESEND_API_KEY ? 'SaasColegio <onboarding@resend.dev>' : 'no-reply@saascolegio.co'),
 
   /**
    * En desarrollo, devuelve el enlace en la respuesta de la API (y lo imprime en consola)

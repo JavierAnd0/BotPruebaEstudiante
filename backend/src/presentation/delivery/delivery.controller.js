@@ -1,13 +1,14 @@
 'use strict';
 
 const { DeliveryKnexRepository }    = require('../../infrastructure/database/knex/DeliveryKnexRepository');
-const { NodemailerEmailAdapter }    = require('../../infrastructure/email/NodemailerEmailAdapter');
+const { createEmailAdapter }        = require('../../infrastructure/email/emailAdapter');
 const { SendReportCardsUseCase }    = require('../../application/delivery/SendReportCardsUseCase');
 const { GetDeliveryStatusUseCase }  = require('../../application/delivery/GetDeliveryStatusUseCase');
+const authConfig                    = require('../../config/auth');
 
 const deliveryRepo      = new DeliveryKnexRepository();
-const emailAdapter      = new NodemailerEmailAdapter();
-const sendUseCase       = new SendReportCardsUseCase(deliveryRepo, emailAdapter);
+const emailAdapter      = createEmailAdapter();
+const sendUseCase       = new SendReportCardsUseCase(deliveryRepo, emailAdapter, { mailFrom: authConfig.mailFrom });
 const statusUseCase     = new GetDeliveryStatusUseCase(deliveryRepo);
 
 /**

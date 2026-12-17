@@ -10,7 +10,9 @@ export default function PortalLayout() {
 
   const handleLogout = async () => {
     await logout();
-    navigate('/portal/login');
+    let lastSlug = null;
+    try { lastSlug = localStorage.getItem('portal-school-slug'); } catch { /* noop */ }
+    navigate(lastSlug ? `/c/${lastSlug}` : '/portal/login');
   };
 
   return (
@@ -26,7 +28,7 @@ export default function PortalLayout() {
             <div className="w-8 h-8 rounded-lg bg-primary-700 flex items-center justify-center">
               <GraduationCap size={18} className="text-white" />
             </div>
-            <span className="font-semibold text-gray-900 text-sm">Portal de Padres</span>
+            <span className="font-semibold text-gray-900 text-sm">Portal del Estudiante</span>
           </button>
 
           {/* Usuario + logout */}

@@ -90,11 +90,11 @@ describe('roles middleware', () => {
   });
 
   describe('VALID_ROLES', () => {
-    test('contiene exactamente los 5 roles del sistema', () => {
+    test('contiene exactamente los 6 roles del sistema', () => {
       expect(VALID_ROLES).toEqual(
-        expect.arrayContaining(['superadmin', 'school_admin', 'coordinator', 'teacher', 'parent'])
+        expect.arrayContaining(['superadmin', 'school_admin', 'coordinator', 'teacher', 'parent', 'student'])
       );
-      expect(VALID_ROLES).toHaveLength(5);
+      expect(VALID_ROLES).toHaveLength(6);
     });
   });
 });

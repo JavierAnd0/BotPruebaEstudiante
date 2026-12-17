@@ -5,10 +5,11 @@ import { useAuth } from '../hooks/useAuth';
 export default function LoginPage() {
   const { requestLink } = useAuth();
 
-  const [email,   setEmail]   = useState('');
-  const [status,  setStatus]  = useState('idle');   // 'idle' | 'loading' | 'sent' | 'error'
-  const [devLink, setDevLink] = useState('');
-  const [error,   setError]   = useState('');
+  const [email,     setEmail]     = useState('');
+  const [status,    setStatus]    = useState('idle');   // 'idle' | 'loading' | 'sent' | 'error'
+  const [devLink,   setDevLink]   = useState('');
+  const [delivered, setDelivered] = useState(undefined);
+  const [error,     setError]     = useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -18,6 +19,7 @@ export default function LoginPage() {
     try {
       const res = await requestLink({ email: email.trim().toLowerCase() });
       setDevLink(res.devLink || '');
+      setDelivered(res.delivered);
       setStatus('sent');
     } catch {
       setError('No se pudo enviar el enlace. Intenta de nuevo en un momento.');
@@ -51,7 +53,10 @@ export default function LoginPage() {
 
               {devLink && (
                 <div className="mt-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-left">
-                  <p className="text-xs font-medium text-amber-800 mb-1">Enlace de desarrollo</p>
+                  <p className="text-xs font-medium text-amber-800 mb-1">
+                    Enlace de desarrollo
+                    {delivered === false && ' · el correo no se pudo enviar (revisa RESEND_API_KEY)'}
+                  </p>
                   <a href={devLink} className="text-xs text-amber-700 break-all underline">{devLink}</a>
                 </div>
               )}

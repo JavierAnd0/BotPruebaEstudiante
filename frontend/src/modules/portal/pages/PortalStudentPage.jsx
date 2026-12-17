@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft, BookOpen, Calendar, FileText,
+  BookOpen, Calendar, FileText,
   TrendingUp, TrendingDown, Minus, ExternalLink, AlertCircle,
 } from 'lucide-react';
 import portalApi from '../api/portal.api';
@@ -54,9 +53,7 @@ const TABS = [
 // ─── Componente principal ─────────────────────────────────────────────────────
 
 export default function PortalStudentPage() {
-  const { studentId } = useParams();
-  const navigate      = useNavigate();
-
+  const [student,     setStudent]     = useState(null);
   const [activeTab,   setActiveTab]   = useState('grades');
   const [periods,     setPeriods]     = useState([]);
   const [selectedPeriod, setSelected] = useState('');
@@ -66,50 +63,51 @@ export default function PortalStudentPage() {
   const [loadingSum,  setLoadingSum]  = useState(false);
   const [error,       setError]       = useState('');
 
-  // Carga períodos al montar
+  // Carga perfil + períodos al montar
   useEffect(() => {
     async function init() {
       try {
-        const { data: res } = await portalApi.getPeriods(studentId);
-        const ps = res.data || [];
+        const [meRes, periodsRes] = await Promise.all([
+          portalApi.getMe(),
+          portalApi.getPeriods(),
+        ]);
+        setStudent(meRes.data.data);
+        const ps = periodsRes.data.data || [];
         setPeriods(ps);
-        // Preseleccionar el primer período abierto, o el último si todos están cerrados
         const open = ps.find(p => !p.is_closed) || ps[ps.length - 1];
         if (open) setSelected(open.id);
       } catch {
-        setError('No se pudo cargar la información del estudiante.');
+        setError('No se pudo cargar tu información académica.');
       } finally {
         setLoading(false);
       }
     }
     init();
-  }, [studentId]);
+  }, []);
 
-  // Carga resumen cuando cambia el período o el tab de boletines
   const loadSummary = useCallback(async (periodId) => {
     if (!periodId) return;
     setLoadingSum(true);
     try {
-      const { data: res } = await portalApi.getSummary(studentId, periodId);
+      const { data: res } = await portalApi.getSummary(periodId);
       setSummary(res.data);
     } catch {
       setError('No se pudo cargar el resumen del período.');
     } finally {
       setLoadingSum(false);
     }
-  }, [studentId]);
+  }, []);
 
   useEffect(() => {
     if (selectedPeriod) loadSummary(selectedPeriod);
   }, [selectedPeriod, loadSummary]);
 
-  // Carga boletines cuando se abre ese tab
   useEffect(() => {
     if (activeTab !== 'reportcards') return;
-    portalApi.getReportCards(studentId)
+    portalApi.getReportCards()
       .then(({ data: res }) => setReportCards(res.data || []))
       .catch(() => setError('No se pudo cargar los boletines.'));
-  }, [activeTab, studentId]);
+  }, [activeTab]);
 
   if (loading) {
     return (
@@ -122,24 +120,18 @@ export default function PortalStudentPage() {
     );
   }
 
-  const student = summary?.student;
-
   return (
     <div>
       {/* ─── Header ─────────────────────────────────────────────────────────── */}
-      <div className="flex items-center gap-3 mb-6">
-        <button
-          onClick={() => navigate('/portal/home')}
-          className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors"
-        >
-          <ArrowLeft size={18} />
-        </button>
-        <div>
-          <h1 className="text-xl font-bold text-gray-900">
-            {student ? `${student.first_name} ${student.last_name}` : 'Detalle del estudiante'}
-          </h1>
-          <p className="text-gray-500 text-sm">Seguimiento académico</p>
-        </div>
+      <div className="mb-6">
+        <h1 className="text-xl font-bold text-gray-900">
+          {student ? `${student.first_name} ${student.last_name}` : 'Mi progreso'}
+        </h1>
+        <p className="text-gray-500 text-sm">
+          {student?.grade_level_name
+            ? `${student.grade_level_name}${student.classroom_name ? ` · ${student.classroom_name}` : ''}${student.academic_year_name ? ` · ${student.academic_year_name}` : ''}`
+            : 'Seguimiento académico'}
+        </p>
       </div>
 
       {error && (
@@ -206,7 +198,6 @@ export default function PortalStudentPage() {
             </div>
           ) : (
             <>
-              {/* Promedio del período */}
               {summary.grade_average != null && (
                 <div className="card p-4 mb-4 flex items-center justify-between">
                   <div>
@@ -228,7 +219,6 @@ export default function PortalStudentPage() {
                 </div>
               )}
 
-              {/* Tabla de notas */}
               <div className="card overflow-hidden">
                 <table className="w-full text-sm">
                   <thead>
@@ -283,7 +273,6 @@ export default function PortalStudentPage() {
 
             return (
               <>
-                {/* Card principal */}
                 <div className={`card p-5 mb-4 border ${riskBorder} ${riskBg}`}>
                   <div className="flex items-center justify-between mb-3">
                     <div>
@@ -301,7 +290,6 @@ export default function PortalStudentPage() {
                     </div>
                   </div>
 
-                  {/* Barra de progreso */}
                   <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
                     <div
                       className={`h-full rounded-full ${
@@ -312,7 +300,6 @@ export default function PortalStudentPage() {
                   </div>
                 </div>
 
-                {/* Desglose */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   {[
                     { label: 'Presentes',        value: a.present_count,           color: 'text-green-700', bg: 'bg-green-50'  },

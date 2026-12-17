@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { GraduationCap, AlertCircle } from 'lucide-react';
 import { useAuth, landingPathForRole } from '../hooks/useAuth';
+
+// Ámbito de módulo: sobrevive a los re-montajes de StrictMode, así un mismo
+// token (de un solo uso) solo se canjea una vez aunque el efecto corra dos veces.
+const verifications = new Map(); // token -> Promise<user>
 
 /**
  * Recibe el enlace de acceso (`/auth/verify?token=…`), canjea el token por una
@@ -11,19 +15,23 @@ export default function VerifyMagicLinkPage() {
   const [params]   = useSearchParams();
   const navigate   = useNavigate();
   const { verify } = useAuth();
-  const ran        = useRef(false);
   const [status, setStatus] = useState('verifying'); // 'verifying' | 'error'
 
   useEffect(() => {
-    if (ran.current) return;
-    ran.current = true;
-
     const token = params.get('token');
-    if (!token) { setStatus('error'); return; }
+    if (!token || token.length < 20) { setStatus('error'); return; }
 
-    verify(token)
-      .then((user) => navigate(landingPathForRole(user.role), { replace: true }))
-      .catch(() => setStatus('error'));
+    let cancelled = false;
+    let promise = verifications.get(token);
+    if (!promise) {
+      promise = verify(token);
+      verifications.set(token, promise);
+    }
+    promise
+      .then((user) => { if (!cancelled) navigate(landingPathForRole(user.role), { replace: true }); })
+      .catch(() => { if (!cancelled) setStatus('error'); });
+
+    return () => { cancelled = true; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (

@@ -1,8 +1,6 @@
 'use strict';
 
 const router   = require('express').Router();
-const Papa     = require('papaparse');
-const pLimit   = require('p-limit');
 const { auth }  = require('../middlewares/authMiddlewares');
 const { roles } = require('../middlewares/roles.middleware');
 const { validate } = require('../middlewares/validate.middleware');
@@ -13,12 +11,7 @@ const {
   StudentQuerySchema,
 } = require('./students.schema');
 const db = require('../../infrastructure/database/knex/config');
-
-// Límite de concurrencia para inserciones CSV (protege la conexión pool)
-const csvLimit = pLimit(10);
-
-const CSV_MAX_ROWS   = 500;
-const CSV_REQUIRED   = ['firstName', 'lastName', 'documentNumber'];
+const { authRepo } = require('../auth/auth.container');
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -87,11 +80,15 @@ router.get('/',
         countQuery,
         query
           .clone()
+          .leftJoin('users as acc', function () {
+            this.on('acc.student_id', 's.id').andOnVal('acc.role', 'student');
+          })
           .select(
             's.id', 's.first_name', 's.last_name', 's.document_type', 's.document_number',
             's.date_of_birth', 's.gender', 's.is_active', 's.enrollment_date',
             's.parent_name', 's.parent_email', 's.parent_phone', 's.parent_document_number',
-            's.created_at', 's.updated_at'
+            's.created_at', 's.updated_at',
+            'acc.username'
           )
           .orderBy('s.last_name', 'asc')
           .orderBy('s.first_name', 'asc')
@@ -165,6 +162,8 @@ router.post('/',
         }
       }
 
+      // La cuenta de acceso del estudiante la genera el superadministrador
+      // (Superadmin → colegio → Credenciales de estudiantes).
       const [student] = await db('students')
         .insert({ school_id: req.schoolId, ...toDbColumns(req.body) })
         .returning('*');
@@ -227,6 +226,8 @@ router.put('/:id',
         }
       }
 
+      // Nota: el `username` de la cuenta NO se re-genera si cambia el documento;
+      // se mantiene estable para no invalidar accesos ya entregados a las familias.
       const [student] = await db('students')
         .where({ id: req.params.id, school_id: req.schoolId })
         .update(toDbColumns(req.body))
@@ -253,10 +254,20 @@ router.delete('/:id',
         .first();
       if (!student) return res.status(404).json({ error: 'Estudiante no encontrado.' });
 
+      const nextActive = !student.is_active;
       const [updated] = await db('students')
         .where({ id: req.params.id, school_id: req.schoolId })
-        .update({ is_active: !student.is_active })
+        .update({ is_active: nextActive })
         .returning('*');
+
+      // La cuenta de acceso del estudiante sigue el mismo estado que el estudiante.
+      const account = await db('users')
+        .where({ student_id: req.params.id, role: 'student' })
+        .first('id');
+      if (account) {
+        await db('users').where({ id: account.id }).update({ is_active: nextActive });
+        if (!nextActive) await authRepo.revokeAllUserSessions(account.id);
+      }
 
       res.json({ data: updated });
     } catch (err) { next(err); }
@@ -293,109 +304,6 @@ router.post('/:id/enroll',
         .returning('*');
 
       res.status(201).json({ data: enrollment });
-    } catch (err) { next(err); }
-  }
-);
-
-// ─── POST /api/v1/students/import-csv ────────────────────────────────────────
-/**
- * Importación masiva desde CSV.
- * Límite: 500 filas por importación.
- * Columnas soportadas (case-insensitive):
- *   firstName, lastName, documentType, documentNumber,
- *   dateOfBirth, gender, parentName, parentEmail, parentPhone, parentDocumentNumber
- *
- * Responde: { imported, skipped, errors: [{ row, reason }], total }
- */
-router.post('/import-csv',
-  ...auth,
-  roles('school_admin', 'coordinator'),
-  async (req, res, next) => {
-    try {
-      const { csv } = req.body;
-      if (!csv || typeof csv !== 'string') {
-        return res.status(400).json({ error: 'Se requiere el campo "csv" con el contenido del archivo.' });
-      }
-
-      const { data: rows, errors: parseErrors } = Papa.parse(csv.trim(), {
-        header:          true,
-        skipEmptyLines:  true,
-        transformHeader: (h) => h.trim(),
-      });
-
-      if (parseErrors.length > 0 && rows.length === 0) {
-        return res.status(422).json({ error: 'El CSV no pudo ser procesado. Verifique el formato.' });
-      }
-
-      if (rows.length > CSV_MAX_ROWS) {
-        return res.status(422).json({
-          error: `El archivo excede el límite de ${CSV_MAX_ROWS} filas por importación. Divídalo en varios archivos.`,
-        });
-      }
-
-      const imported  = [];
-      const skipped   = [];
-      const errorLog  = [];
-
-      const tasks = rows.map((row, i) => csvLimit(async () => {
-        const rowNum  = i + 2;
-        const missing = CSV_REQUIRED.filter((f) => !row[f]?.trim());
-
-        if (missing.length > 0) {
-          errorLog.push({ row: rowNum, reason: `Campos requeridos faltantes: ${missing.join(', ')}` });
-          return;
-        }
-
-        const parentDocNum = row.parentDocumentNumber?.trim() || null;
-        const studentDocNum = row.documentNumber.trim();
-
-        if (parentDocNum && parentDocNum === studentDocNum) {
-          errorLog.push({ row: rowNum, reason: 'El documento del acudiente no puede ser igual al del estudiante.' });
-          return;
-        }
-
-        const record = {
-          school_id:              req.schoolId,
-          first_name:             row.firstName.trim(),
-          last_name:              row.lastName.trim(),
-          document_type:          (row.documentType?.trim() || 'TI').toUpperCase(),
-          document_number:        row.documentNumber.trim(),
-          date_of_birth:          row.dateOfBirth?.trim()          || null,
-          gender:                 row.gender?.trim()               || null,
-          parent_name:            row.parentName?.trim()           || null,
-          parent_email:           row.parentEmail?.trim()          || null,
-          parent_phone:           row.parentPhone?.trim()          || null,
-          parent_document_number: row.parentDocumentNumber?.trim() || null,
-        };
-
-        try {
-          const result = await db('students')
-            .insert(record)
-            .onConflict(['school_id', 'document_type', 'document_number'])
-            .ignore()
-            .returning('id');
-
-          // onConflict().ignore() retorna [] si hubo conflicto
-          if (result.length > 0) {
-            imported.push(record.document_number);
-          } else {
-            skipped.push(record.document_number);
-          }
-        } catch (dbErr) {
-          errorLog.push({ row: rowNum, reason: dbErr.message });
-        }
-      }));
-
-      await Promise.all(tasks);
-
-      res.json({
-        data: {
-          imported: imported.length,
-          skipped:  skipped.length,
-          errors:   errorLog,
-          total:    rows.length,
-        },
-      });
     } catch (err) { next(err); }
   }
 );
