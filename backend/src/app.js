@@ -19,7 +19,7 @@ Sentry.init({
 
 const path    = require('path');
 const express = require('express');
-const { getHelmet, getCors, getGeneralLimiter, getAILimiter, getAuthLimiter } = require('./presentation/middlewares/security.middleware');
+const { getHelmet, getCors, getGeneralLimiter, getAILimiter, getAuthLimiter, getStudentLoginLimiter } = require('./presentation/middlewares/security.middleware');
 const { errorHandler } = require('./presentation/middlewares/errorHandler.middleware');
 
 // Routers
@@ -27,6 +27,7 @@ const authRouter          = require('./presentation/auth/auth.routes');
 const attendanceRouter    = require('./presentation/attendance/attendance.routes');
 const gradesRouter        = require('./presentation/grades/grades.routes');
 const schoolsRouter       = require('./presentation/schools/schools.routes');
+const studentsImportRouter = require('./presentation/students/students.import.routes');
 const studentsRouter      = require('./presentation/students/students.routes');
 const dashboardRouter     = require('./presentation/dashboard/dashboard.routes');
 const academicRouter      = require('./presentation/academic/academic.routes');
@@ -54,12 +55,14 @@ app.use(express.urlencoded({ extended: true }));
 // ─── Rate limiting ────────────────────────────────────────────────────────────
 app.use('/api/v1/auth/request-link', getAuthLimiter());
 app.use('/api/v1/auth/verify', getAuthLimiter());
+app.use('/api/v1/auth/student-login', getStudentLoginLimiter());
 app.use('/api/v1/comments/generate', getAILimiter());
 app.use('/api/v1', getGeneralLimiter());
 
 // ─── Rutas ────────────────────────────────────────────────────────────────────
 app.use('/api/v1/auth',        authRouter);
 app.use('/api/v1/schools',     schoolsRouter);
+app.use('/api/v1/students/import', studentsImportRouter);
 app.use('/api/v1/students',    studentsRouter);
 app.use('/api/v1/attendance',  attendanceRouter);
 app.use('/api/v1/grades',      gradesRouter);

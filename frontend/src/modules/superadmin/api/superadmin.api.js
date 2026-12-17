@@ -10,4 +10,12 @@ export const superadminApi = {
 
   // Crear usuario administrador para un colegio
   createAdmin:         (data)       => apiClient.post('/auth/register-user', data),
+
+  // Credenciales de acceso de estudiantes (requiere módulo de Notas)
+  getStudentCredentials: (id)            => apiClient.get(`/schools/${id}/student-credentials`),
+  resetStudentPassword:  (id, studentId) => apiClient.post(`/schools/${id}/students/${studentId}/reset-password`),
+
+  // Correo saliente de la plataforma
+  getEmailStatus: ()   => apiClient.get('/auth/email-status'),
+  sendTestEmail:  (to) => apiClient.post('/auth/email-test', { to }),
 };

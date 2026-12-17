@@ -13,7 +13,6 @@ const baseConfig = {
 function makeDeps(overrides = {}) {
   const authRepo = {
     findActiveUserByEmail:       jest.fn(),
-    findActiveParentByDocument:  jest.fn(),
     invalidatePendingLoginTokens: jest.fn().mockResolvedValue(),
     createLoginToken:            jest.fn().mockResolvedValue(),
   };
@@ -59,19 +58,6 @@ describe('RequestMagicLinkUseCase', () => {
     expect(sent.html).toContain('/auth/verify?token=');
   });
 
-  test('búsqueda por documento para el portal de padres', async () => {
-    const deps = makeDeps();
-    deps.authRepo.findActiveParentByDocument.mockResolvedValue({
-      id: 'p1', email: 'padre@test.co', first_name: 'Luis', role: 'parent',
-    });
-    const uc = new RequestMagicLinkUseCase(deps);
-
-    await uc.execute({ documentNumber: '43567890' });
-
-    expect(deps.authRepo.findActiveParentByDocument).toHaveBeenCalledWith('43567890');
-    expect(deps.emailAdapter.send).toHaveBeenCalled();
-  });
-
   test('devEchoLink=true → devuelve devLink y no lanza aunque falle el correo', async () => {
     const deps = makeDeps({ config: { devEchoLink: true } });
     deps.authRepo.findActiveUserByEmail.mockResolvedValue({ id: 'u1', email: 'a@test.co', first_name: 'A', role: 'teacher' });
@@ -84,7 +70,7 @@ describe('RequestMagicLinkUseCase', () => {
     expect(res.devLink).toContain('/auth/verify?token=');
   });
 
-  test('sin email ni documento → { sent: false }', async () => {
+  test('sin email → { sent: false }', async () => {
     const deps = makeDeps();
     const uc = new RequestMagicLinkUseCase(deps);
     expect(await uc.execute({})).toEqual({ sent: false });

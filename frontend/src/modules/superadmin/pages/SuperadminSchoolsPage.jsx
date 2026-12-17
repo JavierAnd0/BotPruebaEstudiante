@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import {
   GraduationCap, Plus, Search, Users, BookOpen,
   ChevronDown, ChevronUp, CheckCircle2, AlertCircle,
-  Loader2, Building2, ShieldCheck, Clock, Ban, Save,
+  Loader2, Building2, ShieldCheck, Clock, Ban, Save, KeyRound, FileDown, Send,
 } from 'lucide-react';
 import { superadminApi } from '../api/superadmin.api';
 import Modal from '../../../shared/components/Modal';
@@ -314,6 +314,56 @@ function SchoolRow({ school, onSubscriptionUpdate, showToast }) {
   const [modDirty,  setModDirty]  = useState(false);
   const [modSaving, setModSaving] = useState(false);
 
+  // Credenciales de estudiantes (solo con el módulo de Notas habilitado)
+  const gradesEnabled = modules.includes('grades');
+  const [credGroups,  setCredGroups]  = useState(null);   // null = no cargado
+  const [credLoading, setCredLoading] = useState(false);
+  const [resetting,   setResetting]   = useState(null);   // studentId en curso
+
+  const loadCredentials = async () => {
+    setCredLoading(true);
+    try {
+      const res = await superadminApi.getStudentCredentials(school.id);
+      setCredGroups(res.data.data.groups || []);
+      const n = res.data.data.missingProvisioned;
+      if (n > 0) showToast(`${n} cuenta${n !== 1 ? 's' : ''} de estudiante creada${n !== 1 ? 's' : ''}.`);
+    } catch (err) {
+      showToast(err.response?.data?.error || 'No se pudieron cargar las credenciales.', 'error');
+    } finally { setCredLoading(false); }
+  };
+
+  const resetPassword = async (student) => {
+    if (!confirm(`Restablecer la contraseña de ${student.name}? La sesión actual del estudiante se cerrará.`)) return;
+    setResetting(student.id);
+    try {
+      const res = await superadminApi.resetStudentPassword(school.id, student.id);
+      const np = res.data.data.password;
+      setCredGroups((groups) => groups.map((g) => ({
+        ...g,
+        students: g.students.map((s) => s.id === student.id ? { ...s, password: np, username: res.data.data.username } : s),
+      })));
+    } catch (err) {
+      showToast(err.response?.data?.error || 'No se pudo restablecer la contraseña.', 'error');
+    } finally { setResetting(null); }
+  };
+
+  const downloadCredentialsCsv = () => {
+    if (!credGroups) return;
+    const rows = [['grado_grupo', 'nombre', 'documento', 'usuario', 'contrasena']];
+    for (const g of credGroups) {
+      const label = [g.grade_level_name, g.classroom_name].filter(Boolean).join(' ');
+      for (const s of g.students) rows.push([label, s.name, s.document, s.username, s.password || '']);
+    }
+    const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `credenciales_${school.slug || school.id}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   const toggleModule = (key) => {
     setModules((cur) => cur.includes(key) ? cur.filter(k => k !== key) : [...cur, key]);
     setModDirty(true);
@@ -513,10 +563,140 @@ function SchoolRow({ school, onSubscriptionUpdate, showToast }) {
                 </button>
               )}
             </div>
+
+            {/* Credenciales de estudiantes (requiere módulo de Notas) */}
+            <div className="mt-5 pt-4 border-t border-indigo-100/60" onClick={e => e.stopPropagation()}>
+              <div className="flex items-center justify-between mb-2">
+                <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">
+                  Credenciales de estudiantes
+                </h4>
+                {gradesEnabled && credGroups && (
+                  <button onClick={downloadCredentialsCsv} className="btn-secondary text-xs">
+                    <FileDown size={12} /> Descargar CSV
+                  </button>
+                )}
+              </div>
+
+              {!gradesEnabled ? (
+                <p className="text-sm text-gray-400">
+                  Habilita el módulo <span className="font-medium">Notas</span> para generar y ver las
+                  credenciales de acceso de los estudiantes.
+                </p>
+              ) : !credGroups ? (
+                <button onClick={loadCredentials} disabled={credLoading} className="btn-secondary text-sm">
+                  {credLoading ? <Spinner size={14} /> : <KeyRound size={14} />}
+                  {credLoading ? 'Cargando…' : 'Ver credenciales de estudiantes'}
+                </button>
+              ) : credGroups.length === 0 ? (
+                <p className="text-sm text-gray-400">Este colegio no tiene estudiantes activos.</p>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+                    <KeyRound size={13} className="shrink-0" />
+                    <span>Entrega esta lista al colegio. Las contraseñas quedan guardadas: puedes volver a consultarlas aquí.</span>
+                  </div>
+                  {credGroups.map((g) => (
+                    <div key={g.classroom_id || 'none'}>
+                      <p className="text-xs font-semibold text-gray-600 mb-1">
+                        {[g.grade_level_name, g.classroom_name].filter(Boolean).join(' · ')}
+                        <span className="text-gray-400 font-normal"> — {g.students.length}</span>
+                      </p>
+                      <div className="rounded-lg border border-gray-200 divide-y divide-gray-100 overflow-hidden">
+                        {g.students.map((s) => (
+                          <div key={s.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                            <div className="min-w-0">
+                              <p className="font-medium text-gray-800 truncate">{s.name}</p>
+                              <p className="text-xs text-gray-400 font-mono">
+                                {s.username} / {s.password || '—'}
+                                {!s.account_active && <span className="text-red-400"> · inactivo</span>}
+                              </p>
+                            </div>
+                            <button
+                              onClick={() => resetPassword(s)}
+                              disabled={resetting === s.id}
+                              className="btn-secondary text-xs shrink-0"
+                            >
+                              {resetting === s.id ? <Spinner size={12} /> : <KeyRound size={12} />}
+                              Restablecer
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </td>
         </tr>
       )}
     </>
+  );
+}
+
+// ─── Estado del correo (plataforma) ──────────────────────────────────────────
+
+function EmailStatusCard({ showToast }) {
+  const [status,  setStatus]  = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [testTo,  setTestTo]  = useState('');
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    superadminApi.getEmailStatus()
+      .then((r) => setStatus(r.data.data))
+      .catch(() => setStatus({ provider: 'error' }))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const sendTest = async () => {
+    if (!testTo.trim()) return;
+    setSending(true);
+    try {
+      await superadminApi.sendTestEmail(testTo.trim());
+      showToast(`Correo de prueba enviado a ${testTo.trim()}.`);
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Falló el envío de prueba.', 'error');
+    } finally { setSending(false); }
+  };
+
+  const PROVIDER_LABEL = { resend: 'Resend', smtp: 'SMTP', console: 'Sin configurar (solo consola)', error: 'Error', unknown: '—' };
+  const ok = status?.provider === 'resend' || status?.provider === 'smtp';
+
+  return (
+    <div className="card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-sm">
+          <Send size={15} className={ok ? 'text-emerald-600' : 'text-amber-500'} />
+          <span className="font-medium text-gray-800">Correo saliente:</span>
+          <span className="text-gray-600">
+            {loading ? 'Comprobando…' : PROVIDER_LABEL[status?.provider] || status?.provider}
+          </span>
+          {status?.from && <span className="text-gray-400">· desde {status.from}</span>}
+          {status?.verified === true && <span className="text-emerald-600">· conexión OK</span>}
+          {status?.verified === false && <span className="text-red-500" title={status.error}>· sin verificar</span>}
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            type="email"
+            value={testTo}
+            onChange={(e) => setTestTo(e.target.value)}
+            placeholder="correo@para-probar.com"
+            className="input text-sm w-56"
+          />
+          <button onClick={sendTest} disabled={sending || !testTo.trim()} className="btn-secondary text-sm">
+            {sending ? <Spinner size={14} /> : <Send size={14} />}
+            Probar
+          </button>
+        </div>
+      </div>
+      {status?.provider === 'console' && (
+        <p className="text-xs text-amber-600 mt-2">
+          No hay proveedor configurado: los enlaces de acceso no se envían por correo.
+          Define <code>RESEND_API_KEY</code> en <code>backend/.env</code>.
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -584,6 +764,9 @@ export default function SuperadminSchoolsPage() {
 
       {/* Toast */}
       <Toast toast={toast} onDismiss={dismissToast} />
+
+      {/* Estado del correo saliente */}
+      <EmailStatusCard showToast={showToast} />
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

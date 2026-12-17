@@ -1,7 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeft, BookOpen, Calendar, FileText,
+  BookOpen, Calendar, FileText,
   TrendingUp, TrendingDown, Minus, ExternalLink, AlertCircle,
 } from 'lucide-react';
 import portalApi from '../api/portal.api';
@@ -51,65 +51,111 @@ const TABS = [
   { id: 'reportcards', label: 'Boletines',  Icon: FileText  },
 ];
 
+/** Error de carga con reintento: reemplaza al estado vacío para no decir "no hay datos" cuando falló la red. */
+function LoadError({ message, onRetry }) {
+  return (
+    <div role="alert" className="text-center py-12">
+      <AlertCircle size={32} className="mx-auto mb-2 text-red-400" />
+      <p className="text-sm text-gray-700">{message}</p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="mt-3 px-3 py-1.5 rounded-lg text-sm font-medium text-emerald-700 border border-emerald-300 hover:bg-emerald-50"
+      >
+        Reintentar
+      </button>
+    </div>
+  );
+}
+
 // ─── Componente principal ─────────────────────────────────────────────────────
 
 export default function PortalStudentPage() {
-  const { studentId } = useParams();
-  const navigate      = useNavigate();
+  // Pestaña y período viven en la URL: recargar o volver atrás conserva la vista.
+  const [params, setParams] = useSearchParams();
+  const tabParam       = params.get('tab');
+  const activeTab      = TABS.some((t) => t.id === tabParam) ? tabParam : 'grades';
+  const selectedPeriod = params.get('period') || '';
 
-  const [activeTab,   setActiveTab]   = useState('grades');
+  const setParam = useCallback((key, value, replace = false) => {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set(key, value);
+      return next;
+    }, { replace });
+  }, [setParams]);
+  // setSearchParams cambia con cada cambio de URL; init lo lee por ref para cargar una sola vez.
+  const setParamRef = useRef(setParam);
+  setParamRef.current = setParam;
+  const setActiveTab = (id) => setParam('tab', id);
+  const setSelected  = (id) => setParam('period', id);
+
+  const [student,     setStudent]     = useState(null);
   const [periods,     setPeriods]     = useState([]);
-  const [selectedPeriod, setSelected] = useState('');
   const [summary,     setSummary]     = useState(null);
-  const [reportCards, setReportCards] = useState([]);
+  const [reportCards, setReportCards] = useState(null);   // null = aún no cargados
   const [loading,     setLoading]     = useState(true);
   const [loadingSum,  setLoadingSum]  = useState(false);
-  const [error,       setError]       = useState('');
+  const [initError,   setInitError]   = useState(false);
+  const [summaryError, setSummaryError] = useState(false);
+  const [cardsError,  setCardsError]  = useState(false);
 
-  // Carga períodos al montar
-  useEffect(() => {
-    async function init() {
-      try {
-        const { data: res } = await portalApi.getPeriods(studentId);
-        const ps = res.data || [];
-        setPeriods(ps);
-        // Preseleccionar el primer período abierto, o el último si todos están cerrados
+  // Carga perfil + períodos
+  const init = useCallback(async () => {
+    setLoading(true);
+    setInitError(false);
+    try {
+      const [meRes, periodsRes] = await Promise.all([
+        portalApi.getMe(),
+        portalApi.getPeriods(),
+      ]);
+      setStudent(meRes.data.data);
+      const ps = periodsRes.data.data || [];
+      setPeriods(ps);
+      const current = new URLSearchParams(window.location.search).get('period');
+      if (!ps.some((p) => p.id === current)) {
         const open = ps.find(p => !p.is_closed) || ps[ps.length - 1];
-        if (open) setSelected(open.id);
-      } catch {
-        setError('No se pudo cargar la información del estudiante.');
-      } finally {
-        setLoading(false);
+        if (open) setParamRef.current('period', open.id, true);
       }
+    } catch {
+      setInitError(true);
+    } finally {
+      setLoading(false);
     }
-    init();
-  }, [studentId]);
+  }, []);
 
-  // Carga resumen cuando cambia el período o el tab de boletines
+  useEffect(() => { init(); }, [init]);
+
   const loadSummary = useCallback(async (periodId) => {
     if (!periodId) return;
     setLoadingSum(true);
+    setSummaryError(false);
     try {
-      const { data: res } = await portalApi.getSummary(studentId, periodId);
+      const { data: res } = await portalApi.getSummary(periodId);
       setSummary(res.data);
     } catch {
-      setError('No se pudo cargar el resumen del período.');
+      setSummary(null);
+      setSummaryError(true);
     } finally {
       setLoadingSum(false);
     }
-  }, [studentId]);
+  }, []);
 
   useEffect(() => {
     if (selectedPeriod) loadSummary(selectedPeriod);
   }, [selectedPeriod, loadSummary]);
 
-  // Carga boletines cuando se abre ese tab
-  useEffect(() => {
-    if (activeTab !== 'reportcards') return;
-    portalApi.getReportCards(studentId)
+  const loadReportCards = useCallback(() => {
+    setCardsError(false);
+    setReportCards(null);
+    portalApi.getReportCards()
       .then(({ data: res }) => setReportCards(res.data || []))
-      .catch(() => setError('No se pudo cargar los boletines.'));
-  }, [activeTab, studentId]);
+      .catch(() => setCardsError(true));
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'reportcards' && reportCards === null && !cardsError) loadReportCards();
+  }, [activeTab, reportCards, cardsError, loadReportCards]);
 
   if (loading) {
     return (
@@ -122,39 +168,32 @@ export default function PortalStudentPage() {
     );
   }
 
-  const student = summary?.student;
-
   return (
     <div>
       {/* ─── Header ─────────────────────────────────────────────────────────── */}
-      <div className="flex items-center gap-3 mb-6">
-        <button
-          onClick={() => navigate('/portal/home')}
-          className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors"
-        >
-          <ArrowLeft size={18} />
-        </button>
-        <div>
-          <h1 className="text-xl font-bold text-gray-900">
-            {student ? `${student.first_name} ${student.last_name}` : 'Detalle del estudiante'}
-          </h1>
-          <p className="text-gray-500 text-sm">Seguimiento académico</p>
-        </div>
+      <div className="mb-6">
+        <h1 className="text-xl font-bold text-gray-900">
+          {student ? `${student.first_name} ${student.last_name}` : 'Mi progreso'}
+        </h1>
+        <p className="text-gray-500 text-sm">
+          {student?.grade_level_name
+            ? `${student.grade_level_name}${student.classroom_name ? ` · ${student.classroom_name}` : ''}${student.academic_year_name ? ` · ${student.academic_year_name}` : ''}`
+            : 'Seguimiento académico'}
+        </p>
       </div>
 
-      {error && (
-        <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 flex items-center gap-2 text-red-700 text-sm">
-          <AlertCircle size={16} className="shrink-0" />
-          {error}
-        </div>
+      {initError && (
+        <LoadError message="No se pudo cargar tu información académica." onRetry={init} />
       )}
 
       {/* ─── Selector de período ─────────────────────────────────────────────── */}
-      {activeTab !== 'reportcards' && periods.length > 0 && (
-        <div className="flex gap-2 mb-6 overflow-x-auto pb-1">
+      {!initError && activeTab !== 'reportcards' && periods.length > 0 && (
+        <div className="flex gap-2 mb-6 overflow-x-auto pb-1" role="group" aria-label="Período">
           {periods.map(p => (
             <button
               key={p.id}
+              type="button"
+              aria-pressed={selectedPeriod === p.id}
               onClick={() => setSelected(p.id)}
               className={`shrink-0 px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
                 selectedPeriod === p.id
@@ -170,11 +209,17 @@ export default function PortalStudentPage() {
       )}
 
       {/* ─── Tabs ────────────────────────────────────────────────────────────── */}
+      {!initError && (<>
       <div className="border-b border-gray-200 mb-6">
-        <div className="flex gap-0">
+        <div className="flex gap-0" role="tablist" aria-label="Secciones">
           {TABS.map(({ id, label, Icon }) => (
             <button
               key={id}
+              id={`tab-${id}`}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === id}
+              aria-controls={`panel-${id}`}
               onClick={() => setActiveTab(id)}
               className={`flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${
                 activeTab === id
@@ -182,7 +227,7 @@ export default function PortalStudentPage() {
                   : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
               }`}
             >
-              <Icon size={15} />
+              <Icon size={15} aria-hidden="true" />
               {label}
             </button>
           ))}
@@ -191,8 +236,10 @@ export default function PortalStudentPage() {
 
       {/* ─── Tab: Notas ──────────────────────────────────────────────────────── */}
       {activeTab === 'grades' && (
-        <div>
-          {loadingSum ? (
+        <div role="tabpanel" id="panel-grades" aria-labelledby="tab-grades">
+          {summaryError ? (
+            <LoadError message="No se pudieron cargar las notas de este período." onRetry={() => loadSummary(selectedPeriod)} />
+          ) : loadingSum ? (
             <div className="flex justify-center py-12">
               <svg className="animate-spin h-6 w-6 text-emerald-600" viewBox="0 0 24 24" fill="none">
                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
@@ -206,7 +253,6 @@ export default function PortalStudentPage() {
             </div>
           ) : (
             <>
-              {/* Promedio del período */}
               {summary.grade_average != null && (
                 <div className="card p-4 mb-4 flex items-center justify-between">
                   <div>
@@ -228,7 +274,6 @@ export default function PortalStudentPage() {
                 </div>
               )}
 
-              {/* Tabla de notas */}
               <div className="card overflow-hidden">
                 <table className="w-full text-sm">
                   <thead>
@@ -261,8 +306,10 @@ export default function PortalStudentPage() {
 
       {/* ─── Tab: Asistencia ─────────────────────────────────────────────────── */}
       {activeTab === 'attendance' && (
-        <div>
-          {loadingSum ? (
+        <div role="tabpanel" id="panel-attendance" aria-labelledby="tab-attendance">
+          {summaryError ? (
+            <LoadError message="No se pudo cargar la asistencia de este período." onRetry={() => loadSummary(selectedPeriod)} />
+          ) : loadingSum ? (
             <div className="flex justify-center py-12">
               <svg className="animate-spin h-6 w-6 text-emerald-600" viewBox="0 0 24 24" fill="none">
                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
@@ -283,7 +330,6 @@ export default function PortalStudentPage() {
 
             return (
               <>
-                {/* Card principal */}
                 <div className={`card p-5 mb-4 border ${riskBorder} ${riskBg}`}>
                   <div className="flex items-center justify-between mb-3">
                     <div>
@@ -301,7 +347,6 @@ export default function PortalStudentPage() {
                     </div>
                   </div>
 
-                  {/* Barra de progreso */}
                   <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
                     <div
                       className={`h-full rounded-full ${
@@ -312,7 +357,6 @@ export default function PortalStudentPage() {
                   </div>
                 </div>
 
-                {/* Desglose */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   {[
                     { label: 'Presentes',        value: a.present_count,           color: 'text-green-700', bg: 'bg-green-50'  },
@@ -342,8 +386,17 @@ export default function PortalStudentPage() {
 
       {/* ─── Tab: Boletines ──────────────────────────────────────────────────── */}
       {activeTab === 'reportcards' && (
-        <div>
-          {reportCards.length === 0 ? (
+        <div role="tabpanel" id="panel-reportcards" aria-labelledby="tab-reportcards">
+          {cardsError ? (
+            <LoadError message="No se pudieron cargar los boletines." onRetry={loadReportCards} />
+          ) : reportCards === null ? (
+            <div className="flex justify-center py-12" aria-busy="true">
+              <svg className="animate-spin h-6 w-6 text-emerald-600" viewBox="0 0 24 24" fill="none" aria-label="Cargando boletines">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+              </svg>
+            </div>
+          ) : reportCards.length === 0 ? (
             <div className="text-center py-12 text-gray-400">
               <FileText size={36} className="mx-auto mb-2 text-gray-300" />
               <p>No hay boletines generados aún.</p>
@@ -360,7 +413,7 @@ export default function PortalStudentPage() {
                       </p>
                       <p className="text-xs text-gray-400 mt-0.5">
                         Generado: {new Date(rc.pdf_generated_at).toLocaleDateString('es-CO')}
-                        {expired && <span className="ml-2 text-red-500">· Enlace vencido</span>}
+                        {expired && <span className="ml-2 text-red-600">· Enlace vencido: pídelo de nuevo en la secretaría del colegio.</span>}
                       </p>
                     </div>
                     {!expired && (
@@ -382,6 +435,7 @@ export default function PortalStudentPage() {
           )}
         </div>
       )}
+      </>)}
     </div>
   );
 }

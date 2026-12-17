@@ -7,15 +7,12 @@
  * @param {string} params.link         - URL completa de verificación
  * @param {string} params.firstName    - nombre del destinatario
  * @param {number} params.ttlMinutes   - minutos de validez del enlace
- * @param {boolean} params.isParent    - ajusta el tono para el portal de padres
  * @returns {{ subject: string, html: string, text: string }}
  */
-function renderMagicLinkEmail({ link, firstName, ttlMinutes, isParent = false }) {
+function renderMagicLinkEmail({ link, firstName, ttlMinutes }) {
   const saludo   = firstName ? `Hola ${firstName},` : 'Hola,';
-  const contexto = isParent
-    ? 'acceder al Portal de Padres'
-    : 'acceder a tu cuenta de SaasColegio';
-  const accent = isParent ? '#059669' : '#4F46E5';
+  const contexto = 'acceder a tu cuenta de SaasColegio';
+  const accent   = '#4F46E5';
 
   const subject = 'Tu enlace de acceso a SaasColegio';
 

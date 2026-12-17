@@ -30,17 +30,12 @@ class RequestMagicLinkUseCase {
   /**
    * @param {object} params
    * @param {string} [params.email]
-   * @param {string} [params.documentNumber]
    * @param {string} [params.ip]
    * @param {string} [params.userAgent]
    * @returns {Promise<{ sent: boolean, devLink?: string }>}
    */
-  async execute({ email, documentNumber, ip, userAgent } = {}) {
-    const user = email
-      ? await this.authRepo.findActiveUserByEmail(email)
-      : documentNumber
-        ? await this.authRepo.findActiveParentByDocument(documentNumber)
-        : null;
+  async execute({ email, ip, userAgent } = {}) {
+    const user = email ? await this.authRepo.findActiveUserByEmail(email) : null;
 
     if (!user) return { sent: false };
 
@@ -55,28 +50,23 @@ class RequestMagicLinkUseCase {
       link,
       firstName:   user.first_name,
       ttlMinutes:  this.config.linkTtlMinutes,
-      isParent:    user.role === 'parent',
     });
 
+    let delivered = false;
     try {
-      await this.emailAdapter.send({
-        from:    this.config.mailFrom,
-        to:      user.email,
-        subject,
-        html,
-        text,
-      });
+      await this.emailAdapter.send({ from: this.config.mailFrom, to: user.email, subject, html, text });
+      delivered = true;
     } catch (err) {
-      // No revelamos el fallo al cliente, pero lo registramos para diagnóstico.
-      this.logger.error('[auth] Falló el envío del magic link:', err.message);
-      if (!this.config.devEchoLink) throw err;
+      // Nunca propagamos el fallo al cliente (evita enumeración de cuentas y
+      // caídas por un SMTP intermitente); queda registrado para diagnóstico.
+      this.logger.error(`[auth] Falló el envío del magic link a ${user.email}: ${err.message}`);
     }
 
     if (this.config.devEchoLink) {
       this.logger.warn(`[auth] Magic link (solo dev) para ${user.email}: ${link}`);
-      return { sent: true, devLink: link };
+      return { sent: true, delivered, devLink: link };
     }
-    return { sent: true };
+    return { sent: true, delivered };
   }
 }
 

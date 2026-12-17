@@ -22,17 +22,11 @@ class AuthKnexRepository {
       .first();
   }
 
-  /** Usuario activo cuyo acudiente tiene ese número de documento (portal de padres). */
-  async findActiveParentByDocument(documentNumber) {
-    const doc = String(documentNumber).trim();
-    return this.db('users as u')
-      .join('student_parents as sp', 'sp.parent_id', 'u.id')
-      .join('students as s', 's.id', 'sp.student_id')
-      .where('u.role', 'parent')
-      .where('u.is_active', true)
-      .where('s.parent_document_number', doc)
-      .whereNotNull('u.email')
-      .select('u.*')
+  /** Cuenta de estudiante activa por colegio + usuario (login con contraseña). */
+  async findActiveStudentUser({ schoolId, username }) {
+    return this.db('users')
+      .where({ school_id: schoolId, role: 'student', is_active: true })
+      .whereRaw('lower(username) = ?', [String(username).trim().toLowerCase()])
       .first();
   }
 

@@ -1,7 +1,6 @@
 'use strict';
 
 const router  = require('express').Router();
-const pLimit  = require('p-limit');
 const { auth }  = require('../middlewares/authMiddlewares');
 const { roles } = require('../middlewares/roles.middleware');
 const { validate }            = require('../middlewares/validate.middleware');
@@ -51,13 +50,13 @@ const UpdateUserSchema = z.object({
 
 // ─── GET /api/v1/users ────────────────────────────────────────────────────────
 /**
- * Lista todos los usuarios activos del colegio (excluyendo padres) con asignaciones.
+ * Lista los usuarios de staff activos del colegio (docente/coordinador/admin) con asignaciones.
  */
 router.get('/', ...auth, roles('school_admin', 'coordinator'), async (req, res, next) => {
   try {
     const users = await db('users')
       .where({ school_id: req.schoolId })
-      .whereNot({ role: 'parent' })
+      .whereIn('role', ['school_admin', 'coordinator', 'teacher'])
       .select('id', 'first_name', 'last_name', 'email', 'role', 'phone_whatsapp', 'document_number', 'is_active', 'created_at')
       .orderBy([{ column: 'role' }, { column: 'last_name' }]);
 
@@ -80,204 +79,6 @@ router.get('/', ...auth, roles('school_admin', 'coordinator'), async (req, res, 
     }
 
     res.json({ data: users.map(u => ({ ...u, assignments: assignmentsMap[u.id] || [] })) });
-  } catch (err) { next(err); }
-});
-
-// ─── GET /api/v1/users/parents ────────────────────────────────────────────────
-/**
- * Lista los usuarios padre del colegio con sus hijos vinculados.
- * También retorna cuántos estudiantes están pendientes de vincular.
- */
-router.get('/parents', ...auth, roles('school_admin', 'coordinator'), async (req, res, next) => {
-  try {
-    const [parents, pending] = await Promise.all([
-      db('users as u')
-        .where({ 'u.school_id': req.schoolId, 'u.role': 'parent' })
-        .select('u.id', 'u.first_name', 'u.last_name', 'u.email', 'u.is_active', 'u.created_at')
-        .orderBy(['u.last_name', 'u.first_name']),
-
-      // Estudiantes con email + CC de acudiente pero sin cuenta de padre vinculada
-      db('students as s')
-        .where({ 's.school_id': req.schoolId, 's.is_active': true })
-        .whereNotNull('s.parent_email')
-        .whereNotNull('s.parent_document_number')
-        .where('s.parent_email',          '!=', '')
-        .where('s.parent_document_number','!=', '')
-        .whereNotExists(
-          db('student_parents as sp')
-            .join('users as u', 'u.id', 'sp.parent_id')
-            .whereRaw('sp.student_id = s.id')
-            .where('u.role', 'parent')
-        )
-        .count('s.id as total')
-        .first(),
-    ]);
-
-    const parentIds = parents.map(p => p.id);
-    let childrenMap = {};
-
-    if (parentIds.length > 0) {
-      const links = await db('student_parents as sp')
-        .join('students as s', 's.id', 'sp.student_id')
-        .whereIn('sp.parent_id', parentIds)
-        .select('sp.parent_id', 's.id as student_id', 's.first_name', 's.last_name', 's.document_number');
-
-      for (const l of links) {
-        if (!childrenMap[l.parent_id]) childrenMap[l.parent_id] = [];
-        childrenMap[l.parent_id].push({ id: l.student_id, first_name: l.first_name, last_name: l.last_name, document_number: l.document_number });
-      }
-    }
-
-    res.json({
-      data:    parents.map(p => ({ ...p, children: childrenMap[p.id] || [] })),
-      pending: parseInt(pending?.total ?? 0, 10),
-    });
-  } catch (err) { next(err); }
-});
-
-// ─── POST /api/v1/users/parents/bulk-create ───────────────────────────────────
-/**
- * Crea cuentas de padres en lote a partir de los datos de acudiente en students.
- * Passwordless: cada padre accede con el enlace que recibe por correo.
- */
-router.post('/parents/bulk-create', ...auth, roles('school_admin', 'coordinator'), async (req, res, next) => {
-  try {
-    const students = await db('students')
-      .where({ school_id: req.schoolId, is_active: true })
-      .whereNotNull('parent_email')
-      .whereNotNull('parent_document_number')
-      .where('parent_email',          '!=', '')
-      .where('parent_document_number','!=', '')
-      .select('id', 'first_name', 'last_name', 'parent_email', 'parent_name', 'parent_document_number');
-
-    if (students.length === 0) {
-      return res.json({
-        data:    { created: 0, linked: 0, skipped: 0, errors: [], eligible: 0 },
-        message: 'No hay estudiantes con email y CC de acudiente configurados. Completa esos campos primero.',
-      });
-    }
-
-    const created = [];
-    const linked  = [];
-    const skipped = [];
-    const errors  = [];
-
-    const emailToParentId = {};
-    const existingParents = await db('users')
-      .where({ school_id: req.schoolId, role: 'parent' })
-      .select('id', 'email');
-    for (const p of existingParents) emailToParentId[p.email.toLowerCase()] = p.id;
-
-    const limit = pLimit(5);
-
-    const tasks = students.map(student => limit(async () => {
-      const email    = student.parent_email.trim().toLowerCase();
-      const fullName  = student.parent_name?.trim() || '';
-      const nameParts = fullName.split(' ').filter(Boolean);
-      const firstName = nameParts[0] || email.split('@')[0];
-      const lastName  = nameParts.slice(1).join(' ') || '-';
-      const studentLabel = `${student.first_name} ${student.last_name}`;
-
-      try {
-        let parentDbId = emailToParentId[email] ?? null;
-
-        // Reutiliza cualquier usuario existente con ese email (aunque no sea del colegio previsto)
-        if (!parentDbId) {
-          const anyUser = await db('users').whereRaw('lower(email) = ?', [email]).first();
-          if (anyUser) {
-            if (anyUser.role !== 'parent') {
-              errors.push({ email, student: studentLabel, reason: `El correo ya pertenece a un usuario con rol "${anyUser.role}".` });
-              return;
-            }
-            parentDbId = anyUser.id;
-            emailToParentId[email] = parentDbId;
-          }
-        }
-
-        if (parentDbId) {
-          const existingLink = await db('student_parents')
-            .where({ student_id: student.id, parent_id: parentDbId })
-            .first();
-          if (existingLink) {
-            skipped.push({ email, student: studentLabel });
-            return;
-          }
-          await db('student_parents').insert({ student_id: student.id, parent_id: parentDbId, relationship: 'acudiente' });
-          linked.push({ email, student: studentLabel });
-          return;
-        }
-
-        const [newParent] = await db('users').insert({
-          school_id:  req.schoolId,
-          email,
-          first_name: firstName,
-          last_name:  lastName,
-          role:       'parent',
-          is_active:  true,
-        }).returning('id');
-
-        parentDbId = newParent.id;
-        emailToParentId[email] = parentDbId;
-
-        await db('student_parents').insert({ student_id: student.id, parent_id: parentDbId, relationship: 'acudiente' });
-        created.push({ email, student: studentLabel });
-      } catch (err) {
-        errors.push({ email: student.parent_email, student: studentLabel, reason: err.message });
-      }
-    }));
-
-    await Promise.all(tasks);
-
-    res.json({
-      data: {
-        eligible: students.length,
-        created:  created.length,
-        linked:   linked.length,
-        skipped:  skipped.length,
-        errors,
-      },
-      message: 'Los acudientes accederán al portal con el enlace que reciban por correo (botón "Enviar enlace de acceso").',
-    });
-  } catch (err) { next(err); }
-});
-
-// ─── POST /api/v1/users/parents/:id/send-link ────────────────────────────────
-
-router.post('/parents/:id/send-link', ...auth, roles('school_admin', 'coordinator'), async (req, res, next) => {
-  try {
-    const parent = await db('users')
-      .where({ id: req.params.id, school_id: req.schoolId, role: 'parent' })
-      .select('email', 'first_name', 'last_name', 'is_active')
-      .first();
-    if (!parent) return res.status(404).json({ error: 'Padre no encontrado.' });
-    if (!parent.is_active) return res.status(400).json({ error: 'La cuenta está desactivada.' });
-
-    const result = await sendAccessLink(req, parent.email);
-    res.json({
-      message: `Enlace de acceso enviado a ${parent.first_name} ${parent.last_name} (${parent.email}).`,
-      ...(result.devLink ? { devLink: result.devLink } : {}),
-    });
-  } catch (err) { next(err); }
-});
-
-// ─── DELETE /api/v1/users/parents/:id ────────────────────────────────────────
-
-router.delete('/parents/:id', ...auth, roles('school_admin'), async (req, res, next) => {
-  try {
-    const parent = await db('users')
-      .where({ id: req.params.id, school_id: req.schoolId, role: 'parent' })
-      .select('first_name', 'last_name', 'is_active')
-      .first();
-    if (!parent) return res.status(404).json({ error: 'Padre no encontrado.' });
-
-    const newState = !parent.is_active;
-    await db('users').where({ id: req.params.id }).update({ is_active: newState });
-    if (!newState) await authRepo.revokeAllUserSessions(req.params.id);
-
-    res.json({
-      message:   newState ? `${parent.first_name} ${parent.last_name} reactivado.` : `${parent.first_name} ${parent.last_name} desactivado.`,
-      is_active: newState,
-    });
   } catch (err) { next(err); }
 });
 

@@ -3,8 +3,21 @@
 const path = require('path');
 const fs   = require('fs');
 const { ValidationError, NotFoundError } = require('../../presentation/middlewares/errorHandler.middleware');
+const { isEmailConfigured } = require('../../infrastructure/email/emailAdapter');
 
 const STORAGE_DIR = path.join(__dirname, '..', '..', '..', 'storage', 'report-cards');
+
+/** Extrae la dirección de un remitente tipo `Nombre <correo@dominio>` o `correo@dominio`. */
+function extractAddress(from) {
+  const m = String(from).match(/<([^>]+)>/);
+  return (m ? m[1] : from).trim();
+}
+
+/** `"Nombre" <correo>` con el nombre entre comillas (RFC 5322): admite comas, puntos, paréntesis. */
+function formatFrom(name, address) {
+  const safe = String(name).replace(/[\\"]/g, '\\$&').replace(/[\r\n]/g, ' ');
+  return `"${safe}" <${address}>`;
+}
 
 /**
  * Caso de uso: Enviar los boletines por correo electrónico a los padres de familia.
@@ -14,14 +27,15 @@ class SendReportCardsUseCase {
    * @param {import('../../domain/delivery/DeliveryRepository').DeliveryRepository} deliveryRepo
    * @param {{ send(options): Promise<void> }} emailAdapter
    */
-  constructor(deliveryRepo, emailAdapter) {
+  constructor(deliveryRepo, emailAdapter, { mailFrom } = {}) {
     this.deliveryRepo = deliveryRepo;
     this.emailAdapter = emailAdapter;
+    this.mailFrom = mailFrom || process.env.MAIL_FROM || process.env.SMTP_USER;
   }
 
   async execute({ schoolId, classroomId, periodId, channel = 'email' }) {
-    if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
-      throw new ValidationError('Servicio de email no configurado. Configure SMTP_USER y SMTP_PASS en las variables de entorno.');
+    if (!isEmailConfigured()) {
+      throw new ValidationError('Servicio de email no configurado. Define RESEND_API_KEY (o SMTP_*) en las variables de entorno.');
     }
 
     const school = await this.deliveryRepo.findSchool({ schoolId });
@@ -50,7 +64,7 @@ class SendReportCardsUseCase {
 
       try {
         await this.emailAdapter.send({
-          from:    `"${school.name}" <${process.env.SMTP_USER}>`,
+          from:    formatFrom(school.name, this.mailFrom ? extractAddress(this.mailFrom) : 'no-reply@saascolegio.co'),
           to:      email,
           subject: `Boletín de ${card.first_name} ${card.last_name} — ${period?.name || ''}`,
           html:    this._buildEmailHtml({ school, card, period, baseUrl }),

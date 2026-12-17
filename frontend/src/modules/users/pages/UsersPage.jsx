@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   Users, BookOpen, UserCheck, UserPlus, RefreshCw,
-  CheckCircle2, AlertTriangle, XCircle, ChevronDown, ChevronUp,
+  CheckCircle2, AlertTriangle, XCircle,
   KeyRound,
 } from 'lucide-react';
 import apiClient    from '../../../shared/api/client';
@@ -16,13 +16,7 @@ const ROLE_LABELS = {
   school_admin: { label: 'Rector / Admin',      cls: 'bg-purple-100 text-purple-800' },
   coordinator:  { label: 'Coordinador',         cls: 'bg-blue-100   text-blue-800'   },
   teacher:      { label: 'Docente',             cls: 'bg-green-100  text-green-800'  },
-  parent:       { label: 'Padre / Acudiente',   cls: 'bg-emerald-100 text-emerald-800' },
 };
-
-const TABS = [
-  { id: 'staff',   label: 'Personal del colegio' },
-  { id: 'parents', label: 'Padres / Acudientes'  },
-];
 
 const EMPTY_FORM = {
   firstName: '', lastName: '', documentNumber: '',
@@ -215,89 +209,6 @@ function UserForm({ user, classrooms, subjects, onSaved, onClose, showToast }) {
       {/* Hidden submit — triggered by footer button */}
       <button type="submit" className="hidden" disabled={saving} />
     </form>
-  );
-}
-
-// ─── Modal resultado de creación masiva de padres ─────────────────────────────
-
-function BulkCreateResultModal({ result, onClose }) {
-  const [showErrors, setShowErrors] = useState(false);
-  const hasErrors = result?.errors?.length > 0;
-
-  return (
-    <Modal
-      isOpen={!!result}
-      onClose={onClose}
-      title="Resultado — Cuentas de padres"
-      size="md"
-      footer={<button onClick={onClose} className="btn-primary">Cerrar</button>}
-    >
-      {result && (
-        <div className="space-y-4">
-          {/* KPIs */}
-          <div className="grid grid-cols-4 gap-3 text-center">
-            {[
-              { label: 'Elegibles',  value: result.eligible, color: 'text-gray-700',    bg: 'bg-gray-50'    },
-              { label: 'Creadas',    value: result.created,  color: 'text-emerald-700', bg: 'bg-emerald-50' },
-              { label: 'Vinculadas', value: result.linked,   color: 'text-blue-700',    bg: 'bg-blue-50'    },
-              { label: 'Omitidas',   value: result.skipped,  color: 'text-amber-700',   bg: 'bg-amber-50'   },
-            ].map(({ label, value, color, bg }) => (
-              <div key={label} className={`p-3 rounded-xl ${bg}`}>
-                <p className={`text-2xl font-extrabold tabular-nums ${color}`}>{value}</p>
-                <p className="text-xs font-medium text-gray-500 mt-0.5">{label}</p>
-              </div>
-            ))}
-          </div>
-
-          {/* Leyenda */}
-          <div className="space-y-1 text-xs" style={{ color: 'var(--color-muted)' }}>
-            <p><span className="font-semibold text-emerald-700">Creadas:</span> Nueva cuenta Firebase + registro en DB + vinculación.</p>
-            <p><span className="font-semibold text-blue-700">Vinculadas:</span> El padre ya existía; solo se creó el vínculo.</p>
-            <p><span className="font-semibold text-amber-700">Omitidas:</span> El padre ya estaba vinculado al estudiante.</p>
-          </div>
-
-          {/* Errores */}
-          {hasErrors && (
-            <div>
-              <button onClick={() => setShowErrors((v) => !v)}
-                className="flex items-center gap-1.5 text-sm text-red-600 font-medium">
-                <AlertTriangle size={14} />
-                {result.errors.length} error{result.errors.length !== 1 ? 'es' : ''}
-                {showErrors ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              </button>
-              {showErrors && (
-                <div className="mt-2 space-y-1.5 max-h-48 overflow-y-auto">
-                  {result.errors.map((e, i) => (
-                    <div key={i} className="flex items-start gap-2 p-2 rounded-lg bg-red-50 border border-red-100 text-xs">
-                      <AlertTriangle size={12} className="text-red-400 flex-shrink-0 mt-0.5" />
-                      <div>
-                        <span className="font-medium text-red-700">{e.email}</span>
-                        {e.student && <span className="text-red-500"> ({e.student})</span>}
-                        <span className="text-red-600">: {e.reason}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {result.created === 0 && result.linked === 0 && !hasErrors && (
-            <div className="flex items-center gap-2 p-3 rounded-xl bg-gray-50 text-gray-600 text-sm">
-              <CheckCircle2 size={16} className="text-gray-400" />
-              Todas las cuentas ya estaban creadas y vinculadas.
-            </div>
-          )}
-
-          {(result.created > 0 || result.linked > 0) && (
-            <div className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 text-emerald-700 text-sm">
-              <CheckCircle2 size={16} />
-              Los padres pueden ingresar al portal con su email y su número de cédula como contraseña.
-            </div>
-          )}
-        </div>
-      )}
-    </Modal>
   );
 }
 
@@ -512,222 +423,9 @@ function StaffTab({ showToast }) {
   );
 }
 
-// ─── Tab: Padres / Acudientes ─────────────────────────────────────────────────
-
-function ParentsTab({ showToast }) {
-  const [parents,  setParents]  = useState([]);
-  const [pending,  setPending]  = useState(0);
-  const [loading,  setLoading]  = useState(true);
-  const [creating, setCreating] = useState(false);
-  const [result,   setResult]   = useState(null);
-  const [actionId, setActionId] = useState(null);
-
-  const loadParents = useCallback(() => {
-    setLoading(true);
-    apiClient.get('/users/parents')
-      .then((res) => {
-        setParents(res.data?.data    || []);
-        setPending(res.data?.pending ?? 0);
-      })
-      .catch(() => showToast('Error al cargar padres.', 'error'))
-      .finally(() => setLoading(false));
-  }, [showToast]);
-
-  useEffect(() => { loadParents(); }, [loadParents]);
-
-  const handleBulkCreate = async () => {
-    if (!window.confirm(
-      `Se crearán cuentas para los acudientes con email y CC configurados.\n\n` +
-      `• Email de login: el correo del acudiente en el registro del estudiante\n` +
-      `• Contraseña inicial: el número de CC del acudiente\n\n¿Continuar?`
-    )) return;
-    setCreating(true);
-    try {
-      const res = await apiClient.post('/users/parents/bulk-create');
-      setResult(res.data?.data || null);
-      loadParents();
-    } catch (err) {
-      showToast(err.response?.data?.error || 'Error al crear cuentas.', 'error');
-    } finally { setCreating(false); }
-  };
-
-  const handleToggleActive = async (parent) => {
-    if (!window.confirm(`¿${parent.is_active ? 'Desactivar' : 'Reactivar'} a ${parent.first_name} ${parent.last_name}?`)) return;
-    setActionId(parent.id);
-    try {
-      await apiClient.delete(`/users/parents/${parent.id}`);
-      showToast('Estado actualizado.');
-      loadParents();
-    } catch (err) {
-      showToast(err.response?.data?.error || 'Error.', 'error');
-    } finally { setActionId(null); }
-  };
-
-  const handleSendLink = async (parent) => {
-    if (!window.confirm(`¿Enviar un enlace de acceso a ${parent.first_name} ${parent.last_name}?`)) return;
-    setActionId(parent.id);
-    try {
-      const res = await apiClient.post(`/users/parents/${parent.id}/send-link`);
-      showToast(res.data?.message || 'Enlace de acceso enviado.');
-    } catch (err) {
-      showToast(err.response?.data?.error || 'Error al enviar el enlace.', 'error');
-    } finally { setActionId(null); }
-  };
-
-  const columns = [
-    {
-      key:   'first_name',
-      label: 'Padre / Acudiente',
-      sortable: true,
-      render: (_, row) => (
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0"
-            style={{ backgroundColor: '#d1fae5', color: '#059669' }}>
-            {row.first_name?.charAt(0)}{row.last_name?.charAt(0)}
-          </div>
-          <div>
-            <p className="font-medium text-sm" style={{ color: 'var(--color-base)' }}>
-              {row.last_name}, {row.first_name}
-            </p>
-            <p className="text-xs" style={{ color: 'var(--color-muted)' }}>{row.email}</p>
-          </div>
-        </div>
-      ),
-    },
-    {
-      key:   'children',
-      label: 'Hijos vinculados',
-      render: (val) => val?.length > 0 ? (
-        <div className="flex flex-wrap gap-1">
-          {val.map((c) => (
-            <span key={c.id} className="text-xs px-2 py-0.5 rounded-full border"
-              style={{ backgroundColor: '#ecfdf5', color: '#059669', borderColor: '#a7f3d0' }}>
-              {c.first_name} {c.last_name}
-            </span>
-          ))}
-        </div>
-      ) : (
-        <span className="text-xs" style={{ color: 'var(--color-muted)' }}>Sin hijos vinculados</span>
-      ),
-    },
-    {
-      key:   'is_active',
-      label: 'Estado',
-      width: '90px',
-      render: (val) => <StatusBadge active={val} />,
-    },
-    {
-      key:   '_actions',
-      label: 'Acciones',
-      headerClassName: 'text-right',
-      className: 'text-right',
-      render: (_, row) => (
-        <div className="flex items-center justify-end gap-1.5">
-          <button
-            className="btn-action border-amber-200 text-amber-600 hover:bg-amber-50"
-            onClick={() => handleSendLink(row)}
-            disabled={actionId === row.id || !row.is_active}
-            title="Enviar enlace de acceso"
-          >
-            {actionId === row.id ? <Spinner small /> : <KeyRound size={12} />}
-            Enviar enlace
-          </button>
-          <button
-            className={row.is_active ? 'btn-action-danger' : 'btn-action-success'}
-            onClick={() => handleToggleActive(row)}
-            disabled={actionId === row.id}
-          >
-            {row.is_active ? 'Desactivar' : 'Activar'}
-          </button>
-        </div>
-      ),
-    },
-  ];
-
-  return (
-    <>
-      {/* Banner pendientes */}
-      {pending > 0 && (
-        <div className="mb-4 p-4 rounded-xl border flex items-center justify-between gap-4"
-          style={{ backgroundColor: '#fffbeb', borderColor: '#fde68a' }}>
-          <div className="flex items-center gap-3">
-            <AlertTriangle size={18} className="flex-shrink-0" style={{ color: '#d97706' }} />
-            <div>
-              <p className="text-sm font-semibold" style={{ color: '#92400e' }}>
-                {pending} estudiante{pending !== 1 ? 's' : ''} sin cuenta de portal vinculada
-              </p>
-              <p className="text-xs mt-0.5" style={{ color: '#b45309' }}>
-                Tienen email y CC de acudiente configurados. Haz clic en "Crear cuentas" para activarlos.
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={handleBulkCreate}
-            disabled={creating}
-            className="flex-shrink-0 flex items-center gap-1.5 px-4 py-2 rounded-lg text-white text-sm font-medium transition-colors disabled:opacity-50"
-            style={{ backgroundColor: '#d97706' }}
-            onMouseEnter={e => { if (!e.currentTarget.disabled) e.currentTarget.style.backgroundColor = '#b45309'; }}
-            onMouseLeave={e => e.currentTarget.style.backgroundColor = '#d97706'}
-          >
-            {creating ? <Spinner small /> : <UserPlus size={15} />}
-            {creating ? 'Creando…' : 'Crear cuentas'}
-          </button>
-        </div>
-      )}
-
-      {/* KPIs */}
-      <div className="grid grid-cols-3 gap-4 mb-6">
-        {[
-          { label: 'Padres registrados', value: parents.length,                         Icon: Users,         color: '#059669' },
-          { label: 'Activos',            value: parents.filter(p => p.is_active).length, Icon: UserCheck,    color: '#3b82f6' },
-          { label: 'Pendientes',         value: pending,                                 Icon: AlertTriangle, color: '#d97706' },
-        ].map((k) => (
-          <div key={k.label} className="kpi-card">
-            <div className="kpi-icon" style={{ backgroundColor: k.color + '20' }}>
-              <k.Icon size={20} style={{ color: k.color }} />
-            </div>
-            <div>
-              <p className="kpi-value">{k.value}</p>
-              <p className="kpi-label">{k.label}</p>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* DataTable */}
-      <DataTable
-        columns={columns}
-        data={parents}
-        loading={loading}
-        searchPlaceholder="Buscar por nombre o email…"
-        emptyIcon={<Users size={40} />}
-        emptyMessage="Aún no hay cuentas de padres"
-        emptySubMessage={pending > 0 ? 'Haz clic en "Crear cuentas" para generarlas en lote.' : undefined}
-        rowClassName={(row) => !row.is_active ? 'opacity-50' : ''}
-        toolbar={
-          <button onClick={loadParents} className="btn-secondary text-sm" title="Actualizar">
-            <RefreshCw size={14} />
-          </button>
-        }
-      />
-
-      {/* Nota portal */}
-      <div className="text-xs rounded-lg px-4 py-3 border"
-        style={{ backgroundColor: '#ecfdf5', borderColor: '#a7f3d0', color: '#065f46' }}>
-        <span className="font-semibold">Contraseña inicial:</span>{' '}
-        El número de cédula del acudiente (registrado en el perfil del estudiante).
-        El padre puede cambiarla desde el portal usando "¿Olvidó su contraseña?".
-      </div>
-
-      <BulkCreateResultModal result={result} onClose={() => setResult(null)} />
-    </>
-  );
-}
-
 // ─── Página principal ─────────────────────────────────────────────────────────
 
 export default function UsersPage() {
-  const [activeTab, setActiveTab] = useState('staff');
   const [toast, showToast, dismissToast] = useToast();
 
   return (
@@ -737,36 +435,14 @@ export default function UsersPage() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Gestión de Usuarios</h1>
-          <p className="page-subtitle">Personal del colegio y portales familiares</p>
+          <p className="page-subtitle">Personal del colegio: rectores, coordinadores y docentes</p>
         </div>
       </div>
 
       {/* Toast */}
       <Toast toast={toast} onDismiss={dismissToast} />
 
-      {/* Tabs */}
-      <div style={{ borderBottom: '1px solid var(--color-border)' }}>
-        <div className="flex">
-          {TABS.map(({ id, label }) => (
-            <button
-              key={id}
-              onClick={() => setActiveTab(id)}
-              className="px-5 py-2.5 text-sm font-medium border-b-2 transition-colors"
-              style={{
-                borderColor: activeTab === id ? 'var(--color-primary)' : 'transparent',
-                color:       activeTab === id ? 'var(--color-primary)' : 'var(--color-muted)',
-              }}
-              onMouseEnter={e => { if (activeTab !== id) e.currentTarget.style.color = 'var(--color-base)'; }}
-              onMouseLeave={e => { if (activeTab !== id) e.currentTarget.style.color = 'var(--color-muted)'; }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {activeTab === 'staff'   && <StaffTab   showToast={showToast} />}
-      {activeTab === 'parents' && <ParentsTab showToast={showToast} />}
+      <StaffTab showToast={showToast} />
     </div>
   );
 }

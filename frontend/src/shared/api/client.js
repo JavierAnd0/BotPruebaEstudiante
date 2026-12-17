@@ -26,8 +26,14 @@ apiClient.interceptors.response.use(
     // 401 — Sesión inválida / expirada. No redirige durante el propio login.
     if (status === 401 && !url.includes('/auth/')) {
       useAuthStore.getState().clearSession();
-      const isPortal = window.location.pathname.startsWith('/portal');
-      window.location.href = isPortal ? '/portal/login' : '/login';
+      const path = window.location.pathname;
+      if (path.startsWith('/portal') || path.startsWith('/c/')) {
+        let lastSlug = null;
+        try { lastSlug = localStorage.getItem('portal-school-slug'); } catch { /* noop */ }
+        window.location.href = lastSlug ? `/c/${lastSlug}` : '/portal/login';
+      } else {
+        window.location.href = '/login';
+      }
       return Promise.reject(error);
     }
 

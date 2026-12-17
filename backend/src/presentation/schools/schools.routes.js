@@ -7,6 +7,17 @@ const db        = require('../../infrastructure/database/knex/config');
 const { z }     = require('zod');
 const { validate } = require('../middlewares/validate.middleware');
 const { sanitizeModules, ALL_MODULES } = require('../../domain/schools/modules');
+const { resetStudentPassword, listSchoolStudentCredentials } = require('../../application/auth/studentAccounts');
+const { authRepo } = require('../auth/auth.container');
+
+/** El módulo de notas debe estar habilitado para gestionar credenciales de estudiantes. */
+async function assertGradesModule(schoolId) {
+  const school = await db('schools').where({ id: schoolId }).select('id', 'enabled_modules').first();
+  if (!school) return { error: 404 };
+  const modules = Array.isArray(school.enabled_modules) ? school.enabled_modules : ALL_MODULES;
+  if (!modules.includes('grades')) return { error: 403 };
+  return { school };
+}
 
 const CreateSchoolSchema = z.object({
   name:         z.string().min(3).max(200),
@@ -21,6 +32,17 @@ const CreateSchoolSchema = z.object({
   primaryColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
 });
 
+/** GET /api/v1/schools/public/:slug — datos públicos para la pantalla de login de estudiante */
+router.get('/public/:slug', async (req, res, next) => {
+  try {
+    const school = await db('schools')
+      .whereRaw('lower(slug) = ?', [String(req.params.slug).trim().toLowerCase()])
+      .first('id', 'name', 'slug', 'primary_color', 'logo_url');
+    if (!school) return res.status(404).json({ error: 'Colegio no encontrado.' });
+    res.json({ data: school });
+  } catch (err) { next(err); }
+});
+
 /** GET /api/v1/schools — superadmin: lista todos los colegios con estadísticas */
 router.get('/', ...auth, roles('superadmin'), async (req, res, next) => {
   try {
@@ -32,6 +54,54 @@ router.get('/', ...auth, roles('superadmin'), async (req, res, next) => {
       )
       .orderBy('s.name');
     res.json({ data: schools });
+  } catch (err) { next(err); }
+});
+
+/** GET /api/v1/schools/me — colegio del usuario actual */
+router.get('/me', ...auth, roles('school_admin', 'coordinator', 'teacher'), async (req, res, next) => {
+  try {
+    const school = await db('schools').where({ id: req.schoolId }).first();
+    const siee   = await db('school_siee_config').where({ school_id: req.schoolId }).first();
+    res.json({ data: { ...school, siee } });
+  } catch (err) { next(err); }
+});
+
+/**
+ * GET /api/v1/schools/:id/student-credentials — superadmin: lista de acceso de los
+ * estudiantes (nombre, usuario, contraseña) organizada por grado/grupo. Crea las
+ * cuentas que falten. Requiere el módulo de notas habilitado para el colegio.
+ */
+router.get('/:id/student-credentials', ...auth, roles('superadmin'), async (req, res, next) => {
+  try {
+    const check = await assertGradesModule(req.params.id);
+    if (check.error === 404) return res.status(404).json({ error: 'Colegio no encontrado.' });
+    if (check.error === 403) {
+      return res.status(403).json({ error: 'Habilita el módulo de Notas para gestionar credenciales de estudiantes.' });
+    }
+
+    const { groups, missingProvisioned } = await listSchoolStudentCredentials(db, req.params.id);
+    res.json({ data: { school: { id: check.school.id }, groups, missingProvisioned } });
+  } catch (err) { next(err); }
+});
+
+/** POST /api/v1/schools/:id/students/:studentId/reset-password — superadmin: nueva contraseña de acceso */
+router.post('/:id/students/:studentId/reset-password', ...auth, roles('superadmin'), async (req, res, next) => {
+  try {
+    const check = await assertGradesModule(req.params.id);
+    if (check.error === 404) return res.status(404).json({ error: 'Colegio no encontrado.' });
+    if (check.error === 403) {
+      return res.status(403).json({ error: 'Habilita el módulo de Notas para gestionar credenciales de estudiantes.' });
+    }
+
+    const student = await db('students')
+      .where({ id: req.params.studentId, school_id: req.params.id })
+      .first();
+    if (!student) return res.status(404).json({ error: 'Estudiante no encontrado en este colegio.' });
+
+    const { userId, username, password } = await resetStudentPassword(db, student);
+    await authRepo.revokeAllUserSessions(userId);
+
+    res.json({ data: { username, password } });
   } catch (err) { next(err); }
 });
 
@@ -119,15 +189,6 @@ router.post('/', ...auth, roles('superadmin'), validate(CreateSchoolSchema), asy
     if (err.code === '23505') return res.status(409).json({ error: 'Slug o NIT ya existe.' });
     next(err);
   }
-});
-
-/** GET /api/v1/schools/me — colegio del usuario actual */
-router.get('/me', ...auth, roles('school_admin', 'coordinator', 'teacher'), async (req, res, next) => {
-  try {
-    const school = await db('schools').where({ id: req.schoolId }).first();
-    const siee   = await db('school_siee_config').where({ school_id: req.schoolId }).first();
-    res.json({ data: { ...school, siee } });
-  } catch (err) { next(err); }
 });
 
 /** PUT /api/v1/schools/me/profile — actualiza datos institucionales del colegio */

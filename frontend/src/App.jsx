@@ -38,6 +38,7 @@ import CoordinatorGradesPage from './modules/grades/pages/CoordinatorGradesPage'
 
 // Estudiantes
 import StudentsPage from './modules/students/pages/StudentsPage';
+import StudentImportPage from './modules/students/pages/StudentImportPage';
 
 // Configuración del colegio
 import SchoolConfigPage from './modules/config/pages/SchoolConfigPage';
@@ -48,12 +49,11 @@ import SubscriptionRequiredPage from './shared/pages/SubscriptionRequiredPage';
 // Superadmin
 import SuperadminSchoolsPage from './modules/superadmin/pages/SuperadminSchoolsPage';
 
-// Portal de padres
-import PortalLayout              from './modules/portal/layout/PortalLayout';
-import PortalLoginPage           from './modules/portal/pages/PortalLoginPage';
-import PortalForgotPasswordPage  from './modules/portal/pages/PortalForgotPasswordPage';
-import PortalHomePage            from './modules/portal/pages/PortalHomePage';
-import PortalStudentPage         from './modules/portal/pages/PortalStudentPage';
+// Portal del estudiante
+import PortalLayout       from './modules/portal/layout/PortalLayout';
+import StudentLoginPage   from './modules/portal/pages/StudentLoginPage';
+import SchoolCodePage     from './modules/portal/pages/SchoolCodePage';
+import PortalStudentPage  from './modules/portal/pages/PortalStudentPage';
 
 // Placeholder para módulos futuros
 function ComingSoon({ name }) {
@@ -87,7 +87,7 @@ function RootRedirect() {
   const { user } = useAuthStore();
   if (!user) return <Navigate to="/login" replace />;
   if (user.role === 'superadmin') return <Navigate to="/superadmin/schools" replace />;
-  if (user.role === 'parent')     return <Navigate to="/portal/home" replace />;
+  if (user.role === 'student')    return <Navigate to="/portal/home" replace />;
   return <Navigate to="/app/attendance" replace />;
 }
 
@@ -133,7 +133,8 @@ export default function App() {
           <Route path="delivery"      element={<ProtectedRoute module="delivery"><DeliveryPage /></ProtectedRoute>} />
 
           {/* Estudiantes */}
-          <Route path="students"      element={<StudentsPage />} />
+          <Route path="students"        element={<StudentsPage />} />
+          <Route path="students/import" element={<ProtectedRoute allowedRoles={['school_admin', 'coordinator']}><StudentImportPage /></ProtectedRoute>} />
 
           {/* Estructura académica */}
           <Route path="academic"      element={<AcademicSetupPage />} />
@@ -162,19 +163,18 @@ export default function App() {
           <Route index element={<Navigate to="schools" replace />} />
         </Route>
 
-        {/* ─── Portal de Padres ───────────────────────── */}
-        <Route path="/portal/login"            element={<PortalLoginPage />} />
-        <Route path="/portal/forgot-password"  element={<PortalForgotPasswordPage />} />
+        {/* ─── Portal del Estudiante ──────────────────── */}
+        <Route path="/portal/login" element={<SchoolCodePage />} />
+        <Route path="/c/:slug"      element={<StudentLoginPage />} />
         <Route
           path="/portal"
           element={
-            <ProtectedRoute allowedRoles={['parent']}>
+            <ProtectedRoute allowedRoles={['student']}>
               <PortalLayout />
             </ProtectedRoute>
           }
         >
-          <Route path="home"                   element={<PortalHomePage />} />
-          <Route path="students/:studentId"    element={<PortalStudentPage />} />
+          <Route path="home"  element={<PortalStudentPage />} />
           <Route index element={<Navigate to="home" replace />} />
         </Route>
 
