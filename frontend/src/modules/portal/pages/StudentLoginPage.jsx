@@ -4,6 +4,17 @@ import { GraduationCap, User, Lock, AlertCircle } from 'lucide-react';
 import apiClient from '../../../shared/api/client';
 import { useAuth } from '../../auth/hooks/useAuth';
 
+/** Blanco o casi negro según la luminancia del color del colegio (contraste WCAG ≥ 4.5:1 en lo posible). */
+function readableTextOn(hex) {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return '#ffffff';
+  const lin = (c) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  const n = parseInt(m[1], 16);
+  const L = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  // Contraste con blanco: 1.05/(L+0.05); con #111827 (L≈0.012): (L+0.05)/0.062
+  return 1.05 / (L + 0.05) >= (L + 0.05) / 0.062 ? '#ffffff' : '#111827';
+}
+
 export default function StudentLoginPage() {
   const { slug }  = useParams();
   const navigate  = useNavigate();
@@ -11,6 +22,8 @@ export default function StudentLoginPage() {
 
   const [school,   setSchool]   = useState(null);
   const [notFound, setNotFound] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [status,   setStatus]   = useState('idle');   // 'idle' | 'loading' | 'error'
@@ -18,11 +31,17 @@ export default function StudentLoginPage() {
 
   useEffect(() => {
     let alive = true;
+    setLoadFailed(false);
     apiClient.get(`/schools/public/${encodeURIComponent(slug)}`)
       .then(({ data }) => { if (alive) setSchool(data.data); })
-      .catch(() => { if (alive) setNotFound(true); });
+      .catch((err) => {
+        if (!alive) return;
+        // Solo un 404 significa que el colegio no existe; lo demás es un fallo de conexión.
+        if (err?.response?.status === 404) setNotFound(true);
+        else setLoadFailed(true);
+      });
     return () => { alive = false; };
-  }, [slug]);
+  }, [slug, reloadKey]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -34,12 +53,20 @@ export default function StudentLoginPage() {
       try { localStorage.setItem('portal-school-slug', slug); } catch { /* noop */ }
       navigate('/portal/home', { replace: true });
     } catch (err) {
-      setError(err?.response?.data?.error || 'Usuario o contraseña incorrectos.');
+      const httpStatus = err?.response?.status;
+      if (httpStatus === 400 || httpStatus === 401 || httpStatus === 422) {
+        setError('Usuario o contraseña incorrectos.');
+      } else if (httpStatus === 429) {
+        setError(err.response.data?.error || 'Demasiados intentos. Espera un minuto.');
+      } else {
+        setError('No pudimos conectar con el colegio. Revisa tu conexión e intenta de nuevo.');
+      }
       setStatus('error');
     }
   };
 
   const accent = school?.primary_color || '#047857';
+  const accentText = readableTextOn(accent);
 
   return (
     <div className="min-h-screen flex items-center justify-center px-4 bg-gradient-to-br from-emerald-800 to-emerald-600">
@@ -72,18 +99,28 @@ export default function StudentLoginPage() {
                 Usa el usuario y la contraseña que te entregó el colegio.
               </p>
 
+              {loadFailed && (
+                <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm">
+                  No pudimos cargar los datos del colegio.{' '}
+                  <button type="button" onClick={() => setReloadKey((k) => k + 1)} className="font-medium underline">
+                    Reintentar
+                  </button>
+                </div>
+              )}
+
               {error && (
-                <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
+                <div role="alert" className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
                   {error}
                 </div>
               )}
 
               <form onSubmit={handleSubmit} className="space-y-4">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Usuario</label>
+                  <label htmlFor="student-username" className="block text-sm font-medium text-gray-700 mb-1">Usuario</label>
                   <div className="relative">
                     <User size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                     <input
+                      id="student-username"
                       type="text"
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
@@ -98,10 +135,11 @@ export default function StudentLoginPage() {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Contraseña</label>
+                  <label htmlFor="student-password" className="block text-sm font-medium text-gray-700 mb-1">Contraseña</label>
                   <div className="relative">
                     <Lock size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                     <input
+                      id="student-password"
                       type="password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
@@ -116,9 +154,9 @@ export default function StudentLoginPage() {
                 <button
                   type="submit"
                   disabled={status === 'loading' || !username.trim() || !password}
-                  className="w-full py-2.5 mt-2 rounded-lg text-white font-medium text-sm transition-colors
+                  className="w-full py-2.5 mt-2 rounded-lg font-medium text-sm transition-colors
                              disabled:opacity-50 disabled:cursor-not-allowed"
-                  style={{ backgroundColor: accent }}
+                  style={{ backgroundColor: accent, color: accentText }}
                 >
                   {status === 'loading' ? 'Ingresando…' : 'Ingresar'}
                 </button>

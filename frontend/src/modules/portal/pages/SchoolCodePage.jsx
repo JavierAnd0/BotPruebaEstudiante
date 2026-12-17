@@ -35,8 +35,9 @@ export default function SchoolCodePage() {
         <div className="card p-8">
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Código del colegio</label>
+              <label htmlFor="school-code" className="block text-sm font-medium text-gray-700 mb-1">Código del colegio</label>
               <input
+                id="school-code"
                 type="text"
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
